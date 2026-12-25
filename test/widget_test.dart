@@ -60,7 +60,7 @@ void main() {
       expect(find.text('Proposal History'), findsOneWidget);
       expect(find.text('Invoice History'), findsOneWidget);
       expect(find.text('Company Settings'), findsOneWidget);
-      expect(find.text('Central Sync'), findsOneWidget);
+      expect(find.text('Sync & Backup'), findsOneWidget);
     }
 
     tester.view.resetPhysicalSize();

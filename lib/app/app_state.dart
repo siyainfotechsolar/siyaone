@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/db/database_helper.dart';
 import '../data/models/company_settings.dart';
-import '../data/services/supabase_sync_service.dart';
+import '../data/services/offline_sync_engine.dart';
 
 class AppState extends ChangeNotifier {
   AppState({DatabaseHelper? db}) : _db = db ?? DatabaseHelper.instance;
@@ -28,19 +28,35 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    if (kIsWeb) return;
     _settings = await _db.getCompanySettings();
     _stats = await _db.getDashboardStats();
     notifyListeners();
   }
 
-  /// Syncs full Central Database from Supabase and refreshes UI state.
-  Future<void> syncFromCentralAndRefresh(SupabaseSyncService syncService) async {
-    if (_syncing) return;
+  Future<void> switchVendorAndSync({
+    required String vendorId,
+    required OfflineSyncEngine syncEngine,
+  }) async {
+    if (kIsWeb) return;
+    await _db.switchVendorDatabase(vendorId);
+    await refresh();
+    await syncNow(syncEngine: syncEngine);
+  }
+
+  Future<SyncStatusSnapshot> syncNow({
+    required OfflineSyncEngine syncEngine,
+  }) async {
+    if (_syncing || kIsWeb) return syncEngine.status.value;
+    final vendorId = _db.activeVendorId;
+    if (vendorId.isEmpty) return syncEngine.status.value;
+
     _syncing = true;
     notifyListeners();
     try {
-      await syncService.syncFromCentralDatabase();
+      final result = await syncEngine.syncNow(vendorId: vendorId);
       await refresh();
+      return result;
     } finally {
       _syncing = false;
       notifyListeners();

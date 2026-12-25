@@ -10,6 +10,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/tax_calculator.dart';
 import '../../../data/models/platform_models.dart';
 import '../../../data/models/proposal.dart';
+import '../../../data/services/offline_sync_engine.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/stat_card.dart';
 import '../common/gate_screens.dart';
@@ -27,6 +28,7 @@ class DashboardScreen extends StatelessWidget {
     super.key,
     required this.appState,
     this.session,
+    this.syncEngine,
     this.optionalUpdatePolicy,
     this.onDismissOptionalUpdate,
     this.onSignOut,
@@ -34,6 +36,7 @@ class DashboardScreen extends StatelessWidget {
 
   final AppState appState;
   final SessionContext? session;
+  final OfflineSyncEngine? syncEngine;
   final AppUpdatePolicy? optionalUpdatePolicy;
   final VoidCallback? onDismissOptionalUpdate;
   final VoidCallback? onSignOut;
@@ -155,6 +158,32 @@ class DashboardScreen extends StatelessWidget {
               ],
             ),
             actions: [
+              if (syncEngine != null && !kIsWeb)
+                ValueListenableBuilder<SyncStatusSnapshot>(
+                  valueListenable: syncEngine!.status,
+                  builder: (context, snap, _) => IconButton(
+                    tooltip: 'Cloud Sync (${snap.label})',
+                    onPressed: appState.isSyncing
+                        ? null
+                        : () => appState.syncNow(syncEngine: syncEngine!),
+                    icon: appState.isSyncing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(
+                            snap.state == SyncVisualState.failed
+                                ? Icons.sync_problem_rounded
+                                : (snap.state == SyncVisualState.pending
+                                    ? Icons.cloud_upload_outlined
+                                    : Icons.cloud_done_outlined),
+                          ),
+                  ),
+                ),
               if (onSignOut != null)
                 IconButton(
                   tooltip: 'Sign Out',
@@ -364,14 +393,16 @@ class DashboardScreen extends StatelessWidget {
                             ),
                           ),
                           _ActionTile(
-                            title: 'Central Sync',
-                            subtitle: 'Live Cloud Database',
+                            title: 'Sync & Backup',
+                            subtitle: 'Offline & Cloud Queue',
                             icon: Icons.cloud_sync_rounded,
                             color: AppColors.primaryBlueLight,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) =>
-                                    BackupRestoreScreen(appState: appState),
+                                builder: (_) => BackupRestoreScreen(
+                                  appState: appState,
+                                  syncEngine: syncEngine,
+                                ),
                               ),
                             ),
                           ),

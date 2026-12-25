@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/constants/solar_presets.dart';
 import '../../core/utils/formatters.dart';
@@ -11,6 +14,7 @@ import '../models/component_master.dart';
 import '../models/customer.dart';
 import '../models/invoice.dart';
 import '../models/proposal.dart';
+import 'schema_v10.dart';
 
 class DashboardStats {
   final int totalProposals;
@@ -18,6 +22,15 @@ class DashboardStats {
   final int totalCustomers;
   final double pendingPaymentsAmount;
   final int pendingInvoicesCount;
+  final int totalSites;
+  final int runningSites;
+  final int completedSites;
+  final double customerPaymentsReceived;
+  final double customerOutstanding;
+  final double totalSiteExpenses;
+  final double supplierOutstanding;
+  final double estimatedProfit;
+  final double actualProfit;
 
   const DashboardStats({
     this.totalProposals = 0,
@@ -25,87 +38,44 @@ class DashboardStats {
     this.totalCustomers = 0,
     this.pendingPaymentsAmount = 0,
     this.pendingInvoicesCount = 0,
-  });
-}
-
-abstract class CentralSyncDelegate {
-  Future<void> saveCompanySettings(CompanySettings settings);
-
-  Future<MasterOption> upsertMasterOption({
-    required String table,
-    required String name,
-    int? editId,
-    int? brandId,
-    int? sortOrder,
-  });
-
-  Future<void> setActive(String table, int id, bool active);
-
-  Future<({int componentId, ComponentPriceHistory? priceEntry})> saveComponent(
-    SolarComponent component, {
-    required bool rateChanged,
-    required String nowIso,
-  });
-
-  Future<Customer> saveCustomer(Customer customer);
-
-  Future<Proposal> saveProposal(Proposal proposal);
-
-  Future<Invoice> saveInvoice(Invoice invoice);
-
-  Future<
-      ({
-        PaymentRecord payment,
-        double receivedAmount,
-        double balanceAmount,
-        PaymentStatus status,
-        String updatedAt,
-      })> addInvoicePayment({
-    required Invoice currentInvoice,
-    required double amount,
-    required String paymentDate,
-    required String paymentMode,
-    required String referenceNote,
-  });
-
-  Future<
-      ({
-        double receivedAmount,
-        double balanceAmount,
-        PaymentStatus status,
-        String updatedAt,
-      })> deleteInvoicePayment({
-    required int paymentId,
-    required Invoice currentInvoice,
-  });
-
-  Future<void> deleteById(String table, int id);
-
-  Future<String> generateNextDocNumber({
-    required String table,
-    required String column,
-    required String prefix,
+    this.totalSites = 0,
+    this.runningSites = 0,
+    this.completedSites = 0,
+    this.customerPaymentsReceived = 0,
+    this.customerOutstanding = 0,
+    this.totalSiteExpenses = 0,
+    this.supplierOutstanding = 0,
+    this.estimatedProfit = 0,
+    this.actualProfit = 0,
   });
 }
 
 class DatabaseHelper {
   static const String dbFileName = 'sunurja_solar.db';
-  static const int dbVersion = 9;
+  static const int dbVersion = 10;
+  static const _uuid = Uuid();
 
   static final DatabaseHelper instance = DatabaseHelper._();
 
-  DatabaseHelper._({this.customPath});
+  DatabaseHelper._({this.customPath, String activeVendorId = ''})
+      : _activeVendorId = activeVendorId;
 
   /// Creates an isolated [DatabaseHelper] instance for automated tests.
-  factory DatabaseHelper.forTest(String path) =>
-      DatabaseHelper._(customPath: path);
+  factory DatabaseHelper.forTest(String path, {String vendorId = ''}) =>
+      DatabaseHelper._(customPath: path, activeVendorId: vendorId);
 
   final String? customPath;
   Database? _db;
-  CentralSyncDelegate? _centralSync;
+  String _activeVendorId = '';
+  VoidCallback? onLocalMutation;
 
-  void attachCentralSync(CentralSyncDelegate? delegate) {
-    _centralSync = delegate;
+  String get activeVendorId => _activeVendorId;
+
+  Future<void> switchVendorDatabase(String vendorId) async {
+    final trimmed = vendorId.trim();
+    if (_activeVendorId == trimmed && _db != null && _db!.isOpen) return;
+    await close();
+    _activeVendorId = trimmed;
   }
 
   Future<Database> get database async {
@@ -117,7 +87,10 @@ class DatabaseHelper {
   Future<String> getDatabaseFilePath() async {
     if (customPath != null) return customPath!;
     final dbDir = await getDatabasesPath();
-    return p.join(dbDir, dbFileName);
+    final fileName = _activeVendorId.isEmpty
+        ? dbFileName
+        : 'siya_solarone_$_activeVendorId.db';
+    return p.join(dbDir, fileName);
   }
 
   Future<Database> _initDb() async {
@@ -339,6 +312,7 @@ class DatabaseHelper {
     );
 
     await _seedComponentMasterDefaults(db);
+    await SchemaV10.apply(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -594,6 +568,10 @@ class DatabaseHelper {
         column: 'hsn_code',
         definition: "TEXT NOT NULL DEFAULT ''",
       );
+    }
+
+    if (oldVersion < 10) {
+      await SchemaV10.apply(db);
     }
   }
 
@@ -1122,18 +1100,17 @@ class DatabaseHelper {
 
   Future<void> saveCompanySettings(CompanySettings settings) async {
     final db = await database;
-    final updated = settings.copyWith(
-      id: 1,
-      updatedAt: DateTime.now().toIso8601String(),
-    );
-    if (_centralSync != null) {
-      await _centralSync!.saveCompanySettings(updated);
-    }
-    await db.insert(
-      'company_settings',
-      updated.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    final now = DateTime.now().toIso8601String();
+    final updated = settings.copyWith(id: 1, updatedAt: now);
+    await db.transaction((txn) async {
+      await txn.insert(
+        'company_settings',
+        updated.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _markRowPendingAndQueue(txn, 'company_settings', 1, now);
+    });
+    onLocalMutation?.call();
   }
 
   // ---------------------------------------------------------------------------
@@ -1154,27 +1131,7 @@ class DatabaseHelper {
     final name = rawName.trim();
     if (name.isEmpty) throw ArgumentError('Category name cannot be empty.');
     final db = await database;
-    if (_centralSync != null) {
-      final central = await _centralSync!.upsertMasterOption(
-        table: 'component_categories',
-        name: name,
-        editId: editId,
-      );
-      await db.insert(
-        'component_categories',
-        {
-          'id': central.id,
-          'name': central.name,
-          'sort_order': central.sortOrder,
-          'is_active': central.isActive ? 1 : 0,
-          'created_at': central.createdAt.isEmpty
-              ? DateTime.now().toIso8601String()
-              : central.createdAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      return central;
-    }
+    final now = DateTime.now().toIso8601String();
     final existing = await db.query(
       'component_categories',
       where: 'LOWER(TRIM(name)) = LOWER(?)',
@@ -1190,6 +1147,8 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [existingId],
         );
+        await _markRowPendingAndQueue(db, 'component_categories', existingId, now);
+        onLocalMutation?.call();
         final row = await db.query(
           'component_categories',
           where: 'id = ?',
@@ -1206,6 +1165,8 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [editId],
       );
+      await _markRowPendingAndQueue(db, 'component_categories', editId, now);
+      onLocalMutation?.call();
       final row = await db.query(
         'component_categories',
         where: 'id = ?',
@@ -1222,22 +1183,24 @@ class DatabaseHelper {
       'name': name,
       'sort_order': maxOrder + 1,
       'is_active': 1,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': now,
     });
+    await _markRowPendingAndQueue(db, 'component_categories', id, now);
+    onLocalMutation?.call();
     return MasterOption(id: id, name: name, sortOrder: maxOrder + 1);
   }
 
   Future<void> setCategoryActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('component_categories', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'component_categories',
       {'is_active': active ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'component_categories', id, now);
+    onLocalMutation?.call();
   }
 
   Future<List<MasterOption>> getBrands({bool includeInactive = false}) async {
@@ -1261,15 +1224,15 @@ class DatabaseHelper {
 
   Future<void> setBrandActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('brands', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'brands',
       {'is_active': active ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'brands', id, now);
+    onLocalMutation?.call();
   }
 
   Future<List<MasterOption>> getModels({
@@ -1305,28 +1268,7 @@ class DatabaseHelper {
     final name = rawName.trim();
     if (name.isEmpty) throw ArgumentError('Model name cannot be empty.');
     final db = await database;
-    if (_centralSync != null) {
-      final central = await _centralSync!.upsertMasterOption(
-        table: 'models',
-        name: name,
-        editId: editId,
-        brandId: brandId,
-      );
-      await db.insert(
-        'models',
-        {
-          'id': central.id,
-          'brand_id': central.parentId,
-          'name': central.name,
-          'is_active': central.isActive ? 1 : 0,
-          'created_at': central.createdAt.isEmpty
-              ? DateTime.now().toIso8601String()
-              : central.createdAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      return central;
-    }
+    final now = DateTime.now().toIso8601String();
     final existing = await db.query(
       'models',
       where: brandId == null
@@ -1344,6 +1286,8 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [existingId],
         );
+        await _markRowPendingAndQueue(db, 'models', existingId, now);
+        onLocalMutation?.call();
         final row = await db.query('models', where: 'id = ?', whereArgs: [existingId]);
         return MasterOption.fromMap(row.first, parentColumn: 'brand_id');
       }
@@ -1355,6 +1299,8 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [editId],
       );
+      await _markRowPendingAndQueue(db, 'models', editId, now);
+      onLocalMutation?.call();
       final row = await db.query('models', where: 'id = ?', whereArgs: [editId]);
       return MasterOption.fromMap(row.first, parentColumn: 'brand_id');
     }
@@ -1362,22 +1308,24 @@ class DatabaseHelper {
       'brand_id': brandId,
       'name': name,
       'is_active': 1,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': now,
     });
+    await _markRowPendingAndQueue(db, 'models', id, now);
+    onLocalMutation?.call();
     return MasterOption(id: id, name: name, parentId: brandId);
   }
 
   Future<void> setModelActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('models', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'models',
       {'is_active': active ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'models', id, now);
+    onLocalMutation?.call();
   }
 
   Future<List<MasterOption>> getSpecifications({
@@ -1406,15 +1354,15 @@ class DatabaseHelper {
 
   Future<void> setSpecificationActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('specifications', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'specifications',
       {'is_active': active ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'specifications', id, now);
+    onLocalMutation?.call();
   }
 
   Future<List<MasterOption>> getUnits({bool includeInactive = false}) async {
@@ -1438,15 +1386,15 @@ class DatabaseHelper {
 
   Future<void> setUnitActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('units', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'units',
       {'is_active': active ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'units', id, now);
+    onLocalMutation?.call();
   }
 
   Future<MasterOption> _upsertSimpleOption({
@@ -1458,26 +1406,7 @@ class DatabaseHelper {
     final name = rawName.trim();
     if (name.isEmpty) throw ArgumentError('$label name cannot be empty.');
     final db = await database;
-    if (_centralSync != null) {
-      final central = await _centralSync!.upsertMasterOption(
-        table: table,
-        name: name,
-        editId: editId,
-      );
-      await db.insert(
-        table,
-        {
-          'id': central.id,
-          'name': central.name,
-          'is_active': central.isActive ? 1 : 0,
-          'created_at': central.createdAt.isEmpty
-              ? DateTime.now().toIso8601String()
-              : central.createdAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      return central;
-    }
+    final now = DateTime.now().toIso8601String();
     final existing = await db.query(
       table,
       where: 'LOWER(TRIM(name)) = LOWER(?)',
@@ -1493,6 +1422,8 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [existingId],
         );
+        await _markRowPendingAndQueue(db, table, existingId, now);
+        onLocalMutation?.call();
         final row = await db.query(table, where: 'id = ?', whereArgs: [existingId]);
         return MasterOption.fromMap(row.first);
       }
@@ -1504,14 +1435,18 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [editId],
       );
+      await _markRowPendingAndQueue(db, table, editId, now);
+      onLocalMutation?.call();
       final row = await db.query(table, where: 'id = ?', whereArgs: [editId]);
       return MasterOption.fromMap(row.first);
     }
     final id = await db.insert(table, {
       'name': name,
       'is_active': 1,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': now,
     });
+    await _markRowPendingAndQueue(db, table, id, now);
+    onLocalMutation?.call();
     return MasterOption(id: id, name: name);
   }
 
@@ -1595,70 +1530,6 @@ class DatabaseHelper {
       );
     }
 
-    if (_centralSync != null) {
-      var rateChanged = true;
-      if (component.id != null) {
-        final prevRows = await db.query(
-          'components',
-          where: 'id = ?',
-          whereArgs: [component.id!],
-          limit: 1,
-        );
-        if (prevRows.isNotEmpty) {
-          final prev = prevRows.first;
-          rateChanged =
-              ((prev['purchase_rate'] as num?) ?? 0).toDouble() !=
-                      component.purchaseRate ||
-                  ((prev['selling_rate'] as num?) ?? 0).toDouble() !=
-                      component.sellingRate ||
-                  ((prev['gst_rate'] as num?) ?? 0).toDouble() !=
-                      component.gstRate;
-        }
-      }
-      final central = await _centralSync!.saveComponent(
-        component.copyWith(componentName: name),
-        rateChanged: rateChanged,
-        nowIso: now,
-      );
-      return db.transaction((txn) async {
-        final data = component
-            .copyWith(
-              id: central.componentId,
-              componentName: name,
-              createdAt: component.createdAt.isEmpty ? now : component.createdAt,
-              updatedAt: now,
-            )
-            .toMap();
-        await txn.insert(
-          'components',
-          data,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        if (central.priceEntry != null) {
-          await txn.update(
-            'component_prices',
-            {'is_current': 0},
-            where: 'component_id = ?',
-            whereArgs: [central.componentId],
-          );
-          await txn.insert(
-            'component_prices',
-            {
-              'id': central.priceEntry!.id,
-              'component_id': central.componentId,
-              'purchase_rate': central.priceEntry!.purchaseRate,
-              'selling_rate': central.priceEntry!.sellingRate,
-              'gst_rate': central.priceEntry!.gstRate,
-              'effective_from': central.priceEntry!.effectiveFrom,
-              'is_current': central.priceEntry!.isCurrent ? 1 : 0,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-        return central.componentId;
-      });
-    }
-
     return db.transaction((txn) async {
       int compId;
       bool rateChanged = true;
@@ -1702,6 +1573,8 @@ class DatabaseHelper {
         );
       }
 
+      await _markRowPendingAndQueue(txn, 'components', compId, now);
+
       if (rateChanged) {
         await txn.update(
           'component_prices',
@@ -1709,7 +1582,7 @@ class DatabaseHelper {
           where: 'component_id = ?',
           whereArgs: [compId],
         );
-        await txn.insert('component_prices', {
+        final priceId = await txn.insert('component_prices', {
           'component_id': compId,
           'purchase_rate': component.purchaseRate,
           'selling_rate': component.sellingRate,
@@ -1717,34 +1590,37 @@ class DatabaseHelper {
           'effective_from': now,
           'is_current': 1,
         });
+        await _markRowPendingAndQueue(txn, 'component_prices', priceId, now);
       }
 
+      onLocalMutation?.call();
       return compId;
     });
   }
 
   Future<void> setComponentActive(int id, bool active) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.setActive('components', id, active);
-    }
+    final now = DateTime.now().toIso8601String();
     await db.update(
       'components',
       {
         'is_active': active ? 1 : 0,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': now,
       },
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _markRowPendingAndQueue(db, 'components', id, now);
+    onLocalMutation?.call();
   }
 
   Future<void> deleteComponent(int id) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.deleteById('components', id);
-    }
-    await db.delete('components', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'components', id);
+      await txn.delete('components', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
   }
 
   Future<List<ComponentPriceHistory>> getComponentPriceHistory(
@@ -1767,20 +1643,6 @@ class DatabaseHelper {
   Future<int> insertCustomer(Customer customer) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
-    if (_centralSync != null) {
-      final saved = await _centralSync!.saveCustomer(
-        customer.copyWith(
-          createdAt: customer.createdAt.isEmpty ? now : customer.createdAt,
-          updatedAt: now,
-        ),
-      );
-      await db.insert(
-        'customers',
-        saved.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      return saved.id!;
-    }
     final data = customer
         .copyWith(
           createdAt: customer.createdAt.isEmpty ? now : customer.createdAt,
@@ -1788,38 +1650,34 @@ class DatabaseHelper {
         )
         .toMap();
     data.remove('id');
-    return db.insert('customers', data);
+    final id = await db.insert('customers', data);
+    await _markRowPendingAndQueue(db, 'customers', id, now);
+    onLocalMutation?.call();
+    return id;
   }
 
   Future<void> updateCustomer(Customer customer) async {
     if (customer.id == null) return;
     final db = await database;
-    final updated = customer.copyWith(
-      updatedAt: DateTime.now().toIso8601String(),
-    );
-    if (_centralSync != null) {
-      final saved = await _centralSync!.saveCustomer(updated);
-      await db.insert(
-        'customers',
-        saved.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      return;
-    }
+    final now = DateTime.now().toIso8601String();
+    final updated = customer.copyWith(updatedAt: now);
     await db.update(
       'customers',
       updated.toMap(),
       where: 'id = ?',
       whereArgs: [customer.id],
     );
+    await _markRowPendingAndQueue(db, 'customers', customer.id!, now);
+    onLocalMutation?.call();
   }
 
   Future<void> deleteCustomer(int id) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.deleteById('customers', id);
-    }
-    await db.delete('customers', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'customers', id);
+      await txn.delete('customers', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
   }
 
   Future<Customer?> getCustomerById(int id) async {
@@ -1858,13 +1716,6 @@ class DatabaseHelper {
   Future<String> generateNextProposalNumber({DateTime? now}) async {
     final year = (now ?? DateTime.now()).year;
     final prefix = 'SS-PROP-$year-';
-    if (_centralSync != null) {
-      return _centralSync!.generateNextDocNumber(
-        table: 'proposals',
-        column: 'proposal_number',
-        prefix: prefix,
-      );
-    }
     final db = await database;
     final rows = await db.query(
       'proposals',
@@ -2014,36 +1865,6 @@ class DatabaseHelper {
     final db = await database;
     final now = DateTime.now().toIso8601String();
 
-    if (_centralSync != null) {
-      final saved = await _centralSync!.saveProposal(
-        proposal.copyWith(
-          createdAt: proposal.createdAt.isEmpty ? now : proposal.createdAt,
-          updatedAt: now,
-        ),
-      );
-      final proposalId = saved.id!;
-      await db.transaction((txn) async {
-        await txn.insert(
-          'proposals',
-          saved.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.delete(
-          'proposal_items',
-          where: 'proposal_id = ?',
-          whereArgs: [proposalId],
-        );
-        for (final item in saved.items) {
-          await txn.insert(
-            'proposal_items',
-            item.toMap(overrideProposalId: proposalId),
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-      });
-      return proposalId;
-    }
-
     return db.transaction((txn) async {
       int proposalId;
       if (proposal.id == null) {
@@ -2072,6 +1893,15 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [proposalId],
         );
+        final oldItems = await txn.query(
+          'proposal_items',
+          columns: ['id'],
+          where: 'proposal_id = ?',
+          whereArgs: [proposalId],
+        );
+        for (final oi in oldItems) {
+          await _enqueueDeleteById(txn, 'proposal_items', oi['id'] as int);
+        }
         await txn.delete(
           'proposal_items',
           where: 'proposal_id = ?',
@@ -2079,13 +1909,17 @@ class DatabaseHelper {
         );
       }
 
+      await _markRowPendingAndQueue(txn, 'proposals', proposalId, now);
+
       for (var i = 0; i < proposal.items.length; i++) {
         final item = proposal.items[i]
             .copyWith(id: null, proposalId: proposalId, sortOrder: i)
             .toMap(overrideProposalId: proposalId);
         item.remove('id');
-        await txn.insert('proposal_items', item);
+        final itemId = await txn.insert('proposal_items', item);
+        await _markRowPendingAndQueue(txn, 'proposal_items', itemId, now);
       }
+      onLocalMutation?.call();
       return proposalId;
     });
   }
@@ -2159,10 +1993,11 @@ class DatabaseHelper {
 
   Future<void> deleteProposal(int id) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.deleteById('proposals', id);
-    }
-    await db.delete('proposals', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'proposals', id);
+      await txn.delete('proposals', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
   }
 
   // ---------------------------------------------------------------------------
@@ -2172,13 +2007,6 @@ class DatabaseHelper {
   Future<String> generateNextInvoiceNumber({DateTime? now}) async {
     final year = (now ?? DateTime.now()).year;
     final prefix = 'SS-INV-$year-';
-    if (_centralSync != null) {
-      return _centralSync!.generateNextDocNumber(
-        table: 'invoices',
-        column: 'invoice_number',
-        prefix: prefix,
-      );
-    }
     final db = await database;
     final rows = await db.query(
       'invoices',
@@ -2265,45 +2093,6 @@ class DatabaseHelper {
     final db = await database;
     final now = DateTime.now().toIso8601String();
 
-    if (_centralSync != null) {
-      final saved = await _centralSync!.saveInvoice(
-        invoice.copyWith(
-          createdAt: invoice.createdAt.isEmpty ? now : invoice.createdAt,
-          updatedAt: now,
-        ),
-      );
-      final invoiceId = saved.id!;
-      await db.transaction((txn) async {
-        await txn.insert(
-          'invoices',
-          saved.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.delete(
-          'invoice_items',
-          where: 'invoice_id = ?',
-          whereArgs: [invoiceId],
-        );
-        for (final item in saved.items) {
-          await txn.insert(
-            'invoice_items',
-            item.toMap(overrideInvoiceId: invoiceId),
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-        if (invoice.id == null && saved.payments.isNotEmpty) {
-          for (final pay in saved.payments) {
-            await txn.insert(
-              'payments',
-              pay.toMap(),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-          }
-        }
-      });
-      return invoiceId;
-    }
-
     return db.transaction((txn) async {
       int invoiceId;
       if (invoice.id == null) {
@@ -2325,7 +2114,7 @@ class DatabaseHelper {
         invoiceId = await txn.insert('invoices', data);
 
         if (invoice.receivedAmount > 0) {
-          await txn.insert('payments', {
+          final payId = await txn.insert('payments', {
             'invoice_id': invoiceId,
             'amount': invoice.receivedAmount,
             'payment_date': invoice.invoiceDate,
@@ -2333,6 +2122,7 @@ class DatabaseHelper {
             'reference_note': 'Recorded with invoice',
             'created_at': now,
           });
+          await _markRowPendingAndQueue(txn, 'payments', payId, now);
         }
       } else {
         invoiceId = invoice.id!;
@@ -2343,6 +2133,15 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [invoiceId],
         );
+        final oldItems = await txn.query(
+          'invoice_items',
+          columns: ['id'],
+          where: 'invoice_id = ?',
+          whereArgs: [invoiceId],
+        );
+        for (final oi in oldItems) {
+          await _enqueueDeleteById(txn, 'invoice_items', oi['id'] as int);
+        }
         await txn.delete(
           'invoice_items',
           where: 'invoice_id = ?',
@@ -2350,13 +2149,17 @@ class DatabaseHelper {
         );
       }
 
+      await _markRowPendingAndQueue(txn, 'invoices', invoiceId, now);
+
       for (var i = 0; i < invoice.items.length; i++) {
         final item = invoice.items[i]
             .copyWith(id: null, invoiceId: invoiceId, sortOrder: i)
             .toMap(overrideInvoiceId: invoiceId);
         item.remove('id');
-        await txn.insert('invoice_items', item);
+        final itemId = await txn.insert('invoice_items', item);
+        await _markRowPendingAndQueue(txn, 'invoice_items', itemId, now);
       }
+      onLocalMutation?.call();
       return invoiceId;
     });
   }
@@ -2458,37 +2261,6 @@ class DatabaseHelper {
     final db = await database;
     final now = DateTime.now().toIso8601String();
 
-    if (_centralSync != null) {
-      final currentInv = await getInvoiceById(invoiceId);
-      if (currentInv == null) return;
-      final res = await _centralSync!.addInvoicePayment(
-        currentInvoice: currentInv,
-        amount: amount,
-        paymentDate: paymentDate,
-        paymentMode: paymentMode,
-        referenceNote: referenceNote,
-      );
-      await db.transaction((txn) async {
-        await txn.insert(
-          'payments',
-          res.payment.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.update(
-          'invoices',
-          {
-            'received_amount': res.receivedAmount,
-            'balance_amount': res.balanceAmount,
-            'payment_status': res.status.label,
-            'updated_at': res.updatedAt,
-          },
-          where: 'id = ?',
-          whereArgs: [invoiceId],
-        );
-      });
-      return;
-    }
-
     await db.transaction((txn) async {
       final rows = await txn.query(
         'invoices',
@@ -2499,7 +2271,7 @@ class DatabaseHelper {
       if (rows.isEmpty) return;
 
       final current = Invoice.fromMap(rows.first);
-      await txn.insert('payments', {
+      final payId = await txn.insert('payments', {
         'invoice_id': invoiceId,
         'amount': amount,
         'payment_date': paymentDate,
@@ -2507,6 +2279,7 @@ class DatabaseHelper {
         'reference_note': referenceNote,
         'created_at': now,
       });
+      await _markRowPendingAndQueue(txn, 'payments', payId, now);
 
       final newReceived = AppFormatters.round2(current.receivedAmount + amount);
       final newBalance = AppFormatters.round2(
@@ -2527,7 +2300,9 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [invoiceId],
       );
+      await _markRowPendingAndQueue(txn, 'invoices', invoiceId, now);
     });
+    onLocalMutation?.call();
   }
 
   Future<void> deleteInvoicePayment({
@@ -2537,31 +2312,8 @@ class DatabaseHelper {
     final db = await database;
     final now = DateTime.now().toIso8601String();
 
-    if (_centralSync != null) {
-      final currentInv = await getInvoiceById(invoiceId);
-      if (currentInv == null) return;
-      final res = await _centralSync!.deleteInvoicePayment(
-        paymentId: paymentId,
-        currentInvoice: currentInv,
-      );
-      await db.transaction((txn) async {
-        await txn.delete('payments', where: 'id = ?', whereArgs: [paymentId]);
-        await txn.update(
-          'invoices',
-          {
-            'received_amount': res.receivedAmount,
-            'balance_amount': res.balanceAmount,
-            'payment_status': res.status.label,
-            'updated_at': res.updatedAt,
-          },
-          where: 'id = ?',
-          whereArgs: [invoiceId],
-        );
-      });
-      return;
-    }
-
     await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'payments', paymentId);
       await txn.delete('payments', where: 'id = ?', whereArgs: [paymentId]);
 
       final invRows = await txn.query(
@@ -2598,15 +2350,18 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [invoiceId],
       );
+      await _markRowPendingAndQueue(txn, 'invoices', invoiceId, now);
     });
+    onLocalMutation?.call();
   }
 
   Future<void> deleteInvoice(int id) async {
     final db = await database;
-    if (_centralSync != null) {
-      await _centralSync!.deleteById('invoices', id);
-    }
-    await db.delete('invoices', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'invoices', id);
+      await txn.delete('invoices', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
   }
 
   // ---------------------------------------------------------------------------
@@ -2752,7 +2507,7 @@ class DatabaseHelper {
     });
   }
 
-  /// Wipes all cached business data & drafts when signing out (offline closed).
+  /// Wipes all cached business data & drafts when needed.
   Future<void> clearAllLocalData() async {
     final db = await database;
     await db.transaction((txn) async {
@@ -2760,6 +2515,296 @@ class DatabaseHelper {
         await txn.delete(table);
       }
       await txn.delete('drafts');
+      await txn.delete('sync_queue');
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Offline-First Sync Queue & Delta Helpers (Phase 2)
+  // ---------------------------------------------------------------------------
+
+  Future<String> _markRowPendingAndQueue(
+    DatabaseExecutor executor,
+    String table,
+    int rowId,
+    String nowIso,
+  ) async {
+    final rows = await executor.query(
+      table,
+      where: 'id = ?',
+      whereArgs: [rowId],
+      limit: 1,
+    );
+    var syncId = '';
+    if (rows.isNotEmpty) {
+      syncId = ((rows.first['sync_id'] as String?) ?? '').trim();
+    }
+    if (syncId.isEmpty) {
+      syncId = _uuid.v4();
+    }
+
+    await executor.update(
+      table,
+      {
+        'vendor_id': _activeVendorId,
+        'sync_id': syncId,
+        'sync_status': 'pending',
+        'updated_at': nowIso,
+      },
+      where: 'id = ?',
+      whereArgs: [rowId],
+    );
+
+    if (_activeVendorId.isNotEmpty) {
+      await executor.insert(
+        'sync_queue',
+        {
+          'vendor_id': _activeVendorId,
+          'table_name': table,
+          'record_sync_id': syncId,
+          'operation': 'upsert',
+          'payload': jsonEncode({'local_id': rowId}),
+          'status': 'pending',
+          'retry_count': 0,
+          'last_error': '',
+          'created_at': nowIso,
+          'updated_at': nowIso,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    return syncId;
+  }
+
+  Future<void> _enqueueDeleteById(
+    DatabaseExecutor executor,
+    String table,
+    int rowId,
+  ) async {
+    if (_activeVendorId.isEmpty) return;
+    final rows = await executor.query(
+      table,
+      columns: ['sync_id'],
+      where: 'id = ?',
+      whereArgs: [rowId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final syncId = ((rows.first['sync_id'] as String?) ?? '').trim();
+    if (syncId.isEmpty) return;
+    final nowIso = DateTime.now().toIso8601String();
+    await executor.insert(
+      'sync_queue',
+      {
+        'vendor_id': _activeVendorId,
+        'table_name': table,
+        'record_sync_id': syncId,
+        'operation': 'delete',
+        'payload': jsonEncode({'local_id': rowId}),
+        'status': 'pending',
+        'retry_count': 0,
+        'last_error': '',
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> enqueueExistingRecordForSync(String table, int rowId) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    await _markRowPendingAndQueue(db, table, rowId, now);
+    onLocalMutation?.call();
+  }
+
+  Future<void> enqueueDeleteRecordForSync(String table, int rowId) async {
+    final db = await database;
+    await _enqueueDeleteById(db, table, rowId);
+    onLocalMutation?.call();
+  }
+
+  Future<({int pending, int failed})> getSyncQueueCounts(String vendorId) async {
+    final db = await database;
+    final pending = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM sync_queue WHERE vendor_id = ? AND status = 'pending'",
+            [vendorId],
+          ),
+        ) ??
+        0;
+    final failed = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM sync_queue WHERE vendor_id = ? AND status = 'failed'",
+            [vendorId],
+          ),
+        ) ??
+        0;
+    return (pending: pending, failed: failed);
+  }
+
+  Future<List<Map<String, Object?>>> getSyncQueueItems(String vendorId) async {
+    final db = await database;
+    final rows = await db.query(
+      'sync_queue',
+      where: "vendor_id = ? AND status IN ('pending', 'failed')",
+      whereArgs: [vendorId],
+      orderBy: 'id ASC',
+    );
+    return rows.map((r) => Map<String, Object?>.from(r)).toList();
+  }
+
+  Future<Map<String, Object?>?> getLocalRowBySyncId(
+    String table,
+    String syncId,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      table,
+      where: 'sync_id = ?',
+      whereArgs: [syncId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Map<String, Object?>.from(rows.first);
+  }
+
+  Future<String?> getSyncIdForLocalId(String table, int? localId) async {
+    if (localId == null) return null;
+    final db = await database;
+    final rows = await db.query(
+      table,
+      columns: ['sync_id'],
+      where: 'id = ?',
+      whereArgs: [localId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final sid = ((rows.first['sync_id'] as String?) ?? '').trim();
+    return sid.isEmpty ? null : sid;
+  }
+
+  Future<int?> getLocalIdForSyncId(String table, String? syncId) async {
+    if (syncId == null || syncId.trim().isEmpty) return null;
+    final db = await database;
+    final rows = await db.query(
+      table,
+      columns: ['id'],
+      where: 'sync_id = ?',
+      whereArgs: [syncId.trim()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['id'] as int?;
+  }
+
+  Future<void> markSyncItemSynced({
+    required int queueId,
+    required String table,
+    required String syncId,
+    required bool isDelete,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('sync_queue', where: 'id = ?', whereArgs: [queueId]);
+      if (!isDelete) {
+        await txn.update(
+          table,
+          {'sync_status': 'synced'},
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+        );
+      }
+    });
+  }
+
+  Future<void> markSyncItemFailed({
+    required int queueId,
+    required String table,
+    required String syncId,
+    required String error,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        "UPDATE sync_queue SET status = 'failed', retry_count = retry_count + 1, last_error = ?, updated_at = ? WHERE id = ?",
+        [error, now, queueId],
+      );
+      await txn.update(
+        table,
+        {'sync_status': 'failed'},
+        where: 'sync_id = ?',
+        whereArgs: [syncId],
+      );
+    });
+  }
+
+  Future<void> retryFailedSyncItems(String vendorId) async {
+    final db = await database;
+    await db.update(
+      'sync_queue',
+      {'status': 'pending', 'updated_at': DateTime.now().toIso8601String()},
+      where: "vendor_id = ? AND status = 'failed'",
+      whereArgs: [vendorId],
+    );
+  }
+
+  /// Applies a pulled cloud row locally unless there is an unsynced local edit.
+  /// Returns `true` if applied, `false` if skipped due to pending local change.
+  Future<bool> applyPulledCloudRow({
+    required String table,
+    required String syncId,
+    required Map<String, Object?> localRow,
+    bool isDeleted = false,
+  }) async {
+    final db = await database;
+    final existing = await db.query(
+      table,
+      columns: ['id', 'sync_status', 'updated_at'],
+      where: table == 'company_settings' ? 'id = 1' : 'sync_id = ?',
+      whereArgs: table == 'company_settings' ? null : [syncId],
+      limit: 1,
+    );
+
+    if (existing.isNotEmpty) {
+      final status = (existing.first['sync_status'] as String?) ?? '';
+      if (status == 'pending') {
+        return false;
+      }
+      if (isDeleted) {
+        await db.delete(
+          table,
+          where: 'id = ?',
+          whereArgs: [existing.first['id']],
+        );
+        return true;
+      }
+      final updated = Map<String, Object?>.from(localRow)
+        ..['id'] = existing.first['id']
+        ..['sync_id'] = syncId
+        ..['sync_status'] = 'synced';
+      await db.update(
+        table,
+        updated,
+        where: 'id = ?',
+        whereArgs: [existing.first['id']],
+      );
+      return true;
+    }
+
+    if (isDeleted) return true;
+    final inserted = Map<String, Object?>.from(localRow)
+      ..['sync_id'] = syncId
+      ..['sync_status'] = 'synced';
+    if (table != 'company_settings') {
+      inserted.remove('id');
+    }
+    await db.insert(
+      table,
+      inserted,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return true;
   }
 }

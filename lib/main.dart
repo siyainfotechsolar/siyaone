@@ -8,7 +8,9 @@ import 'app/app_state.dart';
 import 'app/theme.dart';
 import 'core/config/supabase_config.dart';
 import 'core/constants/app_branding.dart';
+import 'data/db/database_helper.dart';
 import 'data/models/platform_models.dart';
+import 'data/services/offline_sync_engine.dart';
 import 'data/services/platform_service.dart';
 import 'ui/screens/admin/super_admin_dashboard_screen.dart';
 import 'ui/screens/auth/siya_auth_screen.dart';
@@ -41,6 +43,7 @@ class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
   final AppState _appState = AppState();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final PlatformService _platformService;
+  late final OfflineSyncEngine _syncEngine;
   StreamSubscription<AuthState>? _authSub;
 
   bool _bootstrapping = true;
@@ -52,6 +55,15 @@ class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
   void initState() {
     super.initState();
     _platformService = PlatformService();
+    _syncEngine = OfflineSyncEngine();
+    if (!kIsWeb) {
+      DatabaseHelper.instance.onLocalMutation = () {
+        final vendorId = _session?.user.id ?? '';
+        if (vendorId.isNotEmpty) {
+          _syncEngine.scheduleBackgroundSync(vendorId);
+        }
+      };
+    }
     _bootstrap();
 
     _authSub = _platformService.authStateChanges.listen((authState) {
@@ -87,6 +99,14 @@ class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
         _session = ctx;
         _bootstrapping = false;
       });
+      if (!kIsWeb && ctx != null && !ctx.isSuperAdmin && !ctx.isSubVendorBlocked) {
+        unawaited(
+          _appState.switchVendorAndSync(
+            vendorId: ctx.user.id,
+            syncEngine: _syncEngine,
+          ),
+        );
+      }
     } catch (e) {
       debugPrint('Session bootstrap fallback: $e');
       if (!mounted) return;
@@ -106,6 +126,7 @@ class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
   @override
   void dispose() {
     _authSub?.cancel();
+    _syncEngine.dispose();
     _appState.dispose();
     super.dispose();
   }
@@ -190,6 +211,7 @@ class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
     return DashboardScreen(
       appState: _appState,
       session: session,
+      syncEngine: _syncEngine,
       optionalUpdatePolicy: showOptionalUpdate ? policy : null,
       onDismissOptionalUpdate: () {
         setState(() => _optionalBannerDismissed = true);
