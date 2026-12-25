@@ -6,6 +6,6 @@ class AppBranding {
   static const String ownerName = 'SIYA INFOTECH';
   static const String developedBy = 'Developed & Owned By SIYA INFOTECH';
 
-  static const String currentVersion = '1.0.0';
-  static const int currentVersionCode = 1;
+  static const String currentVersion = '1.0.1';
+  static const int currentVersionCode = 2;
 }

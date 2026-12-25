@@ -2,20 +2,82 @@ name: Build & Publish SIYA SOLARONE Android APK Release
 
 on:
   push:
+    branches:
+      - "master"
+      - "main"
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
-        required: true
-        default: "v1.0.0"
+        description: "Release tag (optional; defaults to pubspec.yaml version)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
+concurrency:
+  group: siya-apk-release
+  cancel-in-progress: false
+
 jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      version_name: ${{ steps.resolve.outputs.version_name }}
+      build_number: ${{ steps.resolve.outputs.build_number }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & release necessity
+        id: resolve
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RAW_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '"\r')
+          VERSION_NAME="${RAW_VER%%+*}"
+          BUILD_NUMBER="${RAW_VER#*+}"
+          if [ "$BUILD_NUMBER" = "$RAW_VER" ]; then
+            BUILD_NUMBER="1"
+          fi
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG_NAME="${{ github.event.inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          else
+            TAG_NAME="v${VERSION_NAME}"
+          fi
+
+          SHOULD_RELEASE="true"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            HTTP_CODE=$(curl -s -o /tmp/rel.json -w "%{http_code}" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG_NAME}")
+            if [ "$HTTP_CODE" = "200" ]; then
+              IS_DRAFT=$(node -e "const d=require('/tmp/rel.json'); console.log(Boolean(d.draft));")
+              if [ "$IS_DRAFT" = "false" ]; then
+                echo "Published release ${TAG_NAME} already exists; skipping automatic release."
+                SHOULD_RELEASE="false"
+              fi
+            fi
+          fi
+
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: should_release=${SHOULD_RELEASE}, tag=${TAG_NAME}, version=${VERSION_NAME}+${BUILD_NUMBER}"
+
   build-apk:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,6 +89,11 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Cache Gradle dependencies
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -37,25 +104,52 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Build release APK (with retry on Maven 429)
+        shell: bash
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 -Dorg.gradle.workers.max=2"
+        run: |
+          SUCCESS=false
+          for attempt in 1 2 3; do
+            echo "=== APK Build Attempt ${attempt}/3 ==="
+            if flutter build apk --release; then
+              SUCCESS=true
+              break
+            fi
+            echo "Attempt ${attempt} failed; waiting before retry..."
+            sleep $((attempt * 20))
+          done
+          if [ "$SUCCESS" != "true" ]; then
+            echo "APK build failed after 3 attempts."
+            exit 1
+          fi
 
-      - name: Prepare versioned APK asset
+      - name: Prepare versioned & latest APK assets
         shell: bash
         run: |
-          TAG_NAME="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG_NAME="${{ github.event.inputs.tag }}"
-          fi
+          TAG_NAME="${{ needs.check-version.outputs.tag_name }}"
           cp build/app/outputs/flutter-apk/app-release.apk "SiyaSolarOne-${TAG_NAME}.apk"
-          echo "ASSET_FILE=SiyaSolarOne-${TAG_NAME}.apk" >> "$GITHUB_ENV"
+          cp build/app/outputs/flutter-apk/app-release.apk "SiyaSolarOne-latest.apk"
+          echo "VERSIONED_APK=SiyaSolarOne-${TAG_NAME}.apk" >> "$GITHUB_ENV"
           echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+
+      - name: Ensure git tag points to commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "${{ env.TAG_NAME }}" "${{ github.sha }}"
+          git push -f origin "refs/tags/${{ env.TAG_NAME }}"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: "SIYA SOLARONE ${{ env.TAG_NAME }}"
+          draft: false
+          prerelease: false
+          make_latest: "true"
           generate_release_notes: true
           files: |
-            ${{ env.ASSET_FILE }}
+            ${{ env.VERSIONED_APK }}
+            SiyaSolarOne-latest.apk
