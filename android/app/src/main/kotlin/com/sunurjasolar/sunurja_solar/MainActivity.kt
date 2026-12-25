@@ -1,0 +1,153 @@
+package com.sunurjasolar.sunurja_solar
+
+import android.content.ClipData
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.FileProvider
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : FlutterActivity() {
+    private val channelName = "com.sunurjasolar.sunurja_solar/share"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInstalledShareTargets" -> {
+                        result.success(
+                            mapOf(
+                                "whatsapp" to canSharePdfToPackage("com.whatsapp"),
+                                "whatsappBusiness" to canSharePdfToPackage("com.whatsapp.w4b")
+                            )
+                        )
+                    }
+
+                    "sharePdf" -> {
+                        val filePath = call.argument<String>("filePath")
+                        val message = call.argument<String>("message") ?: ""
+                        val packageName = call.argument<String>("packageName")
+                        val chooserTitle = call.argument<String>("chooserTitle") ?: "Share PDF"
+
+                        if (filePath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "filePath is required", null)
+                            return@setMethodCallHandler
+                        }
+
+                        val sourceFile = File(filePath)
+                        if (!sourceFile.exists()) {
+                            result.error("FILE_NOT_FOUND", "PDF file does not exist: $filePath", null)
+                            return@setMethodCallHandler
+                        }
+
+                        try {
+                            // Copy to cacheDir/shared_pdfs so FileProvider <cache-path>
+                            // always resolves cleanly regardless of source directory.
+                            val sharedDir = File(cacheDir, "shared_pdfs").apply { mkdirs() }
+                            val shareFile = File(sharedDir, sourceFile.name)
+                            if (sourceFile.canonicalPath != shareFile.canonicalPath) {
+                                sourceFile.copyTo(shareFile, overwrite = true)
+                            }
+
+                            val authority = "${applicationContext.packageName}.fileprovider"
+                            val uri = FileProvider.getUriForFile(this, authority, shareFile)
+
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, chooserTitle)
+                                if (message.isNotBlank()) {
+                                    putExtra(Intent.EXTRA_TEXT, message)
+                                }
+                                clipData = ClipData.newUri(contentResolver, shareFile.name, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+
+                            if (!packageName.isNullOrBlank()) {
+                                val targetedIntent = Intent(sendIntent).setPackage(packageName)
+                                if (targetedIntent.resolveActivity(packageManager) != null) {
+                                    try {
+                                        grantUriPermission(
+                                            packageName,
+                                            uri,
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                        )
+                                        startActivity(targetedIntent)
+                                        result.success(true)
+                                        return@setMethodCallHandler
+                                    } catch (_: Exception) {
+                                        // Fall through to Android system share chooser
+                                    }
+                                }
+                            }
+
+                            val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(chooser)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SHARE_FAILED", e.message ?: "Unable to share PDF", null)
+                        }
+                    }
+
+                    "shareText" -> {
+                        val message = call.argument<String>("message") ?: ""
+                        val packageName = call.argument<String>("packageName")
+                        val chooserTitle = call.argument<String>("chooserTitle") ?: "Share Message"
+
+                        if (message.isBlank()) {
+                            result.error("INVALID_ARGS", "message is required", null)
+                            return@setMethodCallHandler
+                        }
+
+                        try {
+                            val textIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, message)
+                            }
+                            if (!packageName.isNullOrBlank()) {
+                                val targeted = Intent(textIntent).setPackage(packageName)
+                                if (targeted.resolveActivity(packageManager) != null) {
+                                    try {
+                                        startActivity(targeted)
+                                        result.success(true)
+                                        return@setMethodCallHandler
+                                    } catch (_: Exception) {
+                                        // Fall through to chooser
+                                    }
+                                }
+                            }
+                            startActivity(Intent.createChooser(textIntent, chooserTitle))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SHARE_FAILED", e.message ?: "Unable to share message", null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun canSharePdfToPackage(packageName: String): Boolean {
+        return try {
+            val probeIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                setPackage(packageName)
+            }
+            if (probeIntent.resolveActivity(packageManager) != null) {
+                true
+            } else {
+                packageManager.getPackageInfo(packageName, 0)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
