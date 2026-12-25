@@ -5,6 +5,7 @@ import '../../../app/theme.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/platform_models.dart';
+import '../../../data/services/apk_update_service.dart';
 
 Future<void> launchUpdateDownloadUrl(BuildContext context, String rawUrl) async {
   final trimmed = rawUrl.trim();
@@ -104,23 +105,138 @@ class MaintenanceScreen extends StatelessWidget {
   }
 }
 
-class ForceUpdateScreen extends StatelessWidget {
+class ForceUpdateScreen extends StatefulWidget {
   const ForceUpdateScreen({
     super.key,
     required this.policy,
     required this.onRetry,
+    this.apkUpdateService = const ApkUpdateService(),
   });
 
   final AppUpdatePolicy policy;
   final VoidCallback onRetry;
+  final ApkUpdateService apkUpdateService;
+
+  @override
+  State<ForceUpdateScreen> createState() => _ForceUpdateScreenState();
+}
+
+class _ForceUpdateScreenState extends State<ForceUpdateScreen> {
+  bool _downloading = false;
+  int _receivedBytes = 0;
+  int _totalBytes = -1;
+  String? _downloadedPath;
+  String? _statusMessage;
+  String? _errorMessage;
+
+  String _formatMb(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _handleUpdateTap() async {
+    if (_downloading) return;
+
+    final url = widget.policy.apkDownloadUrl.trim();
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+      setState(() {
+        _errorMessage = 'Valid HTTPS download link is not configured yet.';
+        _statusMessage = null;
+      });
+      return;
+    }
+
+    if (!widget.apkUpdateService.supportsDirectInstall) {
+      await launchUpdateDownloadUrl(context, url);
+      return;
+    }
+
+    if (_downloadedPath != null) {
+      await _launchInstaller(_downloadedPath!);
+      return;
+    }
+
+    setState(() {
+      _downloading = true;
+      _receivedBytes = 0;
+      _totalBytes = -1;
+      _errorMessage = null;
+      _statusMessage = 'Downloading SIYA SOLARONE APK...';
+    });
+
+    try {
+      final path = await widget.apkUpdateService.downloadApk(
+        url: url,
+        onProgress: (received, total) {
+          if (!mounted) return;
+          setState(() {
+            _receivedBytes = received;
+            _totalBytes = total;
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadedPath = path;
+      });
+      await _launchInstaller(path);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _statusMessage = null;
+        _errorMessage =
+            'Direct APK download failed ($e). You can try again or download via browser.';
+      });
+    }
+  }
+
+  Future<void> _launchInstaller(String filePath) async {
+    try {
+      final result = await widget.apkUpdateService.installApk(filePath);
+      if (!mounted) return;
+      if (result == ApkInstallLaunchResult.permissionRequired) {
+        setState(() {
+          _errorMessage = null;
+          _statusMessage =
+              'Please allow "Install unknown apps" for SIYA SOLARONE in Android Settings, then tap "Install Downloaded APK".';
+        });
+      } else if (result == ApkInstallLaunchResult.installerOpened) {
+        setState(() {
+          _errorMessage = null;
+          _statusMessage =
+              'APK downloaded. Complete the Android installer prompt to update.';
+        });
+      } else {
+        await launchUpdateDownloadUrl(context, widget.policy.apkDownloadUrl);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Could not open APK installer ($e). Try downloading via browser.';
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final policy = widget.policy;
+    final double? progressValue =
+        (_downloading && _totalBytes > 0)
+            ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0)
+            : null;
+    final String progressLabel = _totalBytes > 0
+        ? '${_formatMb(_receivedBytes)} / ${_formatMb(_totalBytes)} (${((_receivedBytes / _totalBytes) * 100).clamp(0, 100).round()}%)'
+        : '${_formatMb(_receivedBytes)} downloaded...';
+
     return Scaffold(
       backgroundColor: AppColors.surfaceTint,
       body: SafeArea(
         child: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
@@ -175,18 +291,94 @@ class ForceUpdateScreen extends StatelessWidget {
                           ),
                         ),
                       ],
+                      if (_downloading) ...[
+                        const SizedBox(height: 14),
+                        LinearProgressIndicator(value: progressValue),
+                        const SizedBox(height: 6),
+                        Text(
+                          progressLabel,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primaryDarkBlue,
+                          ),
+                        ),
+                      ],
+                      if (_statusMessage != null && !_downloading) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryGreenLight,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.secondaryGreen),
+                          ),
+                          child: Text(
+                            _statusMessage!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primaryDarkBlue,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_errorMessage != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.dangerRed.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.dangerRed),
+                          ),
+                          child: Text(
+                            _errorMessage!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.dangerRed,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       FilledButton.icon(
-                        onPressed: () => launchUpdateDownloadUrl(
-                          context,
-                          policy.apkDownloadUrl,
+                        key: const ValueKey('force_update_download_btn'),
+                        onPressed: _downloading ? null : _handleUpdateTap,
+                        icon: Icon(
+                          _downloadedPath != null
+                              ? Icons.install_mobile_rounded
+                              : Icons.download_rounded,
                         ),
-                        icon: const Icon(Icons.download_rounded),
-                        label: const Text('Update Now (Download APK)'),
+                        label: Text(
+                          _downloading
+                              ? 'Downloading APK...'
+                              : _downloadedPath != null
+                                  ? 'Install Downloaded APK'
+                                  : 'Update Now (Download APK)',
+                        ),
                       ),
+                      if (widget.apkUpdateService.supportsDirectInstall) ...[
+                        const SizedBox(height: 6),
+                        TextButton.icon(
+                          key: const ValueKey('force_update_browser_btn'),
+                          onPressed: _downloading
+                              ? null
+                              : () => launchUpdateDownloadUrl(
+                                    context,
+                                    policy.apkDownloadUrl,
+                                  ),
+                          icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                          label: const Text('Download in Browser'),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
-                        onPressed: onRetry,
+                        onPressed: _downloading ? null : widget.onRetry,
                         icon: const Icon(Icons.refresh_rounded),
                         label: const Text('Recheck Version'),
                       ),

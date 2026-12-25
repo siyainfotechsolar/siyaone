@@ -3,6 +3,9 @@ package com.sunurjasolar.sunurja_solar
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -11,6 +14,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.sunurjasolar.sunurja_solar/share"
+    private val updateChannelName = "com.sunurjasolar.sunurja_solar/app_update"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -126,6 +130,70 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("SHARE_FAILED", e.message ?: "Unable to share message", null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updateChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val filePath = call.argument<String>("filePath")
+                        if (filePath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "filePath is required", null)
+                            return@setMethodCallHandler
+                        }
+
+                        val sourceFile = File(filePath)
+                        if (!sourceFile.exists()) {
+                            result.error("FILE_NOT_FOUND", "APK file not found: $filePath", null)
+                            return@setMethodCallHandler
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !packageManager.canRequestPackageInstalls()
+                        ) {
+                            try {
+                                val settingsIntent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:${applicationContext.packageName}")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(settingsIntent)
+                                result.success("PERMISSION_REQUIRED")
+                            } catch (e: Exception) {
+                                result.error(
+                                    "PERMISSION_SETTINGS_FAILED",
+                                    e.message ?: "Unable to open install permission settings.",
+                                    null
+                                )
+                            }
+                            return@setMethodCallHandler
+                        }
+
+                        try {
+                            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                            val installFile = File(updatesDir, sourceFile.name)
+                            if (sourceFile.canonicalPath != installFile.canonicalPath) {
+                                sourceFile.copyTo(installFile, overwrite = true)
+                            }
+
+                            val authority = "${applicationContext.packageName}.fileprovider"
+                            val uri = FileProvider.getUriForFile(this, authority, installFile)
+
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(installIntent)
+                            result.success("INSTALLER_OPENED")
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message ?: "Unable to launch APK installer.", null)
                         }
                     }
 

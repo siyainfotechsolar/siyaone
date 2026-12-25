@@ -13,6 +13,7 @@ import 'package:sunurja_solar/data/models/customer_site.dart';
 import 'package:sunurja_solar/data/models/finance_models.dart';
 import 'package:sunurja_solar/data/models/platform_models.dart';
 import 'package:sunurja_solar/data/models/proposal.dart';
+import 'package:sunurja_solar/data/services/apk_update_service.dart';
 import 'package:sunurja_solar/data/services/pdf_service.dart';
 import 'package:sunurja_solar/ui/screens/common/gate_screens.dart';
 
@@ -249,6 +250,63 @@ void main() {
     );
     expect(find.textContaining('Expired'), findsWidgets);
   });
+
+  testWidgets('ForceUpdateScreen downloads APK and triggers Android installer',
+      (tester) async {
+    const policy = AppUpdatePolicy(
+      latestVersion: '2.0.0',
+      minimumSupportedVersion: '1.5.0',
+      latestVersionCode: 5,
+      minimumVersionCode: 3,
+      forceUpdate: true,
+      apkDownloadUrl: 'https://example.com/SiyaSolarOne-v2.0.0.apk',
+    );
+    final fakeUpdater = _FakeApkUpdateService();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ForceUpdateScreen(
+          policy: policy,
+          onRetry: _noop,
+          apkUpdateService: fakeUpdater,
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('force_update_browser_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('force_update_download_btn')));
+    await tester.pumpAndSettle();
+
+    expect(fakeUpdater.downloadedUrl, policy.apkDownloadUrl);
+    expect(fakeUpdater.installedPath, '/tmp/SiyaSolarOne-update.apk');
+    expect(find.text('Install Downloaded APK'), findsOneWidget);
+  });
+}
+
+class _FakeApkUpdateService extends ApkUpdateService {
+  String? downloadedUrl;
+  String? installedPath;
+
+  @override
+  bool get supportsDirectInstall => true;
+
+  @override
+  Future<String> downloadApk({
+    required String url,
+    ApkDownloadProgress? onProgress,
+  }) async {
+    downloadedUrl = url;
+    onProgress?.call(5 * 1024 * 1024, 10 * 1024 * 1024);
+    onProgress?.call(10 * 1024 * 1024, 10 * 1024 * 1024);
+    return '/tmp/SiyaSolarOne-update.apk';
+  }
+
+  @override
+  Future<ApkInstallLaunchResult> installApk(String filePath) async {
+    installedPath = filePath;
+    return ApkInstallLaunchResult.installerOpened;
+  }
 }
 
 void _noop() {}
