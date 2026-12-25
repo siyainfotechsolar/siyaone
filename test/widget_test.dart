@@ -48,7 +48,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('SUNURJA ELECTRICAL AND SOLAR'), findsOneWidget);
+      expect(find.text('My Solar Business'), findsOneWidget);
       expect(find.text('Total Proposals'), findsOneWidget);
       expect(find.text('Total Invoices'), findsOneWidget);
       expect(find.text('Total Customers'), findsOneWidget);

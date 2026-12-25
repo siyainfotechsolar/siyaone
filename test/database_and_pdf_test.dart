@@ -478,8 +478,9 @@ void main() {
     expect(invoiceBytes.length, greaterThan(2000));
     expect(String.fromCharCodes(invoiceBytes.take(5)), '%PDF-');
 
-    // Default CompanySettings includes owner mobile numbers for Proposal & Invoice headers
-    expect(CompanySettings.defaults().mobile, '8000094676 / 9558385505');
+    // Default CompanySettings keeps independent generic defaults (no hardcoded vendor data)
+    expect(CompanySettings.defaults().companyName, 'My Solar Business');
+    expect(CompanySettings.defaults().mobile, '');
 
     // Verify PNG Stamp / Signature embeds cleanly into Proposal & Invoice PDFs
     final stampImg = img.Image(width: 60, height: 60);

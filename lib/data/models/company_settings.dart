@@ -2,7 +2,7 @@ import '../../core/constants/solar_presets.dart';
 
 class CompanySettings {
   static const String noLogoSentinel = '__NONE__';
-  static const String defaultOwnerMobiles = '8000094676 / 9558385505';
+  static const String defaultOwnerMobiles = '';
   static const String defaultTagline =
       'Clean Solar Power • Smart Energy Solutions';
 
@@ -50,17 +50,8 @@ class CompanySettings {
 
   factory CompanySettings.defaults() => CompanySettings(
         id: 1,
-        companyName: 'SUNURJA ELECTRICAL AND SOLAR',
+        companyName: 'My Solar Business',
         tagline: defaultTagline,
-        address: 'KIM STATION ROAD, MAIN BAZAR SURAT',
-        mobile: defaultOwnerMobiles,
-        whatsappNumber: '8000094676',
-        gstNumber: '24FCZPS8557J1ZC',
-        panNumber: 'FCZPS8557J',
-        bankName: 'PUNJAB NATIONAL BANK (BRANCH: KIM)',
-        accountNumber: '5989000100008817',
-        ifscCode: 'PUNB0598900',
-        authorizedPersonName: 'VIKASH LOATN SAWANT',
         termsAndConditions: SolarPresets.defaultTermsAndConditions,
         updatedAt: DateTime.now().toIso8601String(),
       );

@@ -1,7 +1,7 @@
 class SolarPresets {
   SolarPresets._();
 
-  static const String defaultCompanyName = 'Sunurja Solar';
+  static const String defaultCompanyName = 'My Solar Business';
 
   static const String defaultTermsAndConditions =
       '1. Proposal validity is as mentioned above.\n'
@@ -17,44 +17,47 @@ class SolarPresets {
       'Government subsidy is subject to applicable PM Surya Ghar scheme guidelines, '
       'consumer eligibility, system capacity, technical compliance, inspection and '
       'approval by the concerned authorities. Actual subsidy amount and disbursement '
-      'are not guaranteed by Sunurja Solar.';
+      'are not guaranteed by the solar vendor.';
 
   static const String defaultWhatsAppMessage =
       'Dear Customer,\n'
-      'Greetings from Sunurja Solar!\n'
       'Please find attached your Solar Proposal / Invoice.\n'
-      'Thank you for choosing Sunurja Solar.\n'
-      'Regards,\n'
-      'Sunurja Solar Team';
+      'Thank you for choosing us!';
 
   static String proposalWhatsAppMessage({
     required String customerName,
     required String proposalNumber,
+    String companyName = '',
   }) {
     final greeting = customerName.trim().isEmpty
         ? 'Dear Customer,'
         : 'Dear ${customerName.trim()},';
+    final sender =
+        companyName.trim().isEmpty ? 'Solar Team' : companyName.trim();
     return '$greeting\n'
-        'Greetings from Sunurja Solar!\n'
+        'Greetings from $sender!\n'
         'Please find attached your Solar Proposal ($proposalNumber).\n'
-        'Thank you for choosing Sunurja Solar.\n'
+        'Thank you for choosing $sender.\n'
         'Regards,\n'
-        'Sunurja Solar Team';
+        '$sender';
   }
 
   static String invoiceWhatsAppMessage({
     required String customerName,
     required String invoiceNumber,
+    String companyName = '',
   }) {
     final greeting = customerName.trim().isEmpty
         ? 'Dear Customer,'
         : 'Dear ${customerName.trim()},';
+    final sender =
+        companyName.trim().isEmpty ? 'Solar Team' : companyName.trim();
     return '$greeting\n'
-        'Greetings from Sunurja Solar!\n'
+        'Greetings from $sender!\n'
         'Please find attached your Invoice ($invoiceNumber).\n'
-        'Thank you for choosing Sunurja Solar.\n'
+        'Thank you for choosing $sender.\n'
         'Regards,\n'
-        'Sunurja Solar Team';
+        '$sender';
   }
 
   static const List<String> systemTypes = ['On-grid', 'Off-grid', 'Hybrid'];

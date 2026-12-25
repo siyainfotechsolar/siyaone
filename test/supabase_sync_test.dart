@@ -34,7 +34,7 @@ void main() {
 
   test('SupabaseConfig provides project URL and publishable key', () {
     expect(SupabaseConfig.isConfigured, true);
-    expect(SupabaseConfig.url, 'https://jajzgbegbfewycdhnfpn.supabase.co');
+    expect(SupabaseConfig.url, 'https://ldrvghqibwlzfxvvignu.supabase.co');
     expect(SupabaseConfig.publishableKey, startsWith('sb_publishable_'));
   });
 

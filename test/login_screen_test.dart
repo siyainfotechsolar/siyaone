@@ -4,42 +4,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:sunurja_solar/app/theme.dart';
-import 'package:sunurja_solar/core/config/owner_accounts.dart';
+import 'package:sunurja_solar/core/constants/app_branding.dart';
+import 'package:sunurja_solar/data/models/platform_models.dart';
 import 'package:sunurja_solar/data/services/credentials_storage_service.dart';
-import 'package:sunurja_solar/data/services/supabase_sync_service.dart';
-import 'package:sunurja_solar/ui/screens/auth/login_screen.dart';
+import 'package:sunurja_solar/data/services/platform_service.dart';
+import 'package:sunurja_solar/ui/screens/auth/siya_auth_screen.dart';
+import 'package:sunurja_solar/ui/screens/common/gate_screens.dart';
 
-class _FakeSyncService extends SupabaseSyncService {
-  _FakeSyncService() : super(client: null);
+class _FakePlatformService extends PlatformService {
+  _FakePlatformService() : super(client: null);
 
-  String? lastMobile;
-  String? lastPassword;
-  bool syncTriggered = false;
+  String? lastLoginEmail;
+  String? lastLoginPassword;
+  Map<String, String>? lastRegistration;
 
   @override
-  Future<AuthResponse> signInWithOwnerMobile({
-    required String mobile,
+  Future<AuthResponse> signIn({
+    required String email,
     required String password,
   }) async {
-    final owner = OwnerAccounts.findByMobile(mobile);
-    if (owner == null) {
-      throw const AuthException('Access restricted.');
-    }
-    lastMobile = owner.mobile;
-    lastPassword = password;
-    syncTriggered = true;
+    lastLoginEmail = email.trim();
+    lastLoginPassword = password;
     return AuthResponse(
       session: Session(
         accessToken: 'fake-access-token',
         tokenType: 'bearer',
         user: User(
-          id: 'owner-1',
+          id: 'vendor-1',
           appMetadata: const {},
           userMetadata: const {},
           aud: 'authenticated',
           createdAt: DateTime.now().toIso8601String(),
-          email: owner.authEmail,
+          email: email.trim(),
         ),
+      ),
+    );
+  }
+
+  @override
+  Future<AuthResponse> registerSubVendor({
+    required String businessName,
+    required String ownerName,
+    required String mobile,
+    required String email,
+    required String address,
+    required String gstin,
+    required String password,
+  }) async {
+    lastRegistration = {
+      'businessName': businessName.trim(),
+      'ownerName': ownerName.trim(),
+      'mobile': mobile.trim(),
+      'email': email.trim(),
+      'address': address.trim(),
+      'gstin': gstin.trim(),
+    };
+    return AuthResponse(
+      user: User(
+        id: 'vendor-2',
+        appMetadata: const {},
+        userMetadata: const {},
+        aud: 'authenticated',
+        createdAt: DateTime.now().toIso8601String(),
+        email: email.trim(),
       ),
     );
   }
@@ -53,94 +80,89 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
   });
 
-  test('OwnerAccounts allows ONLY Vikas (8000094676) & Keval (9558385505)', () {
-    final vikas = OwnerAccounts.findByMobile('+91 80000 94676');
-    final keval = OwnerAccounts.findByMobile('09558385505');
-    final outsider = OwnerAccounts.findByMobile('9876543210');
+  test('AppUpdatePolicy distinguishes Optional vs Force Update', () {
+    const optionalOnly = AppUpdatePolicy(
+      latestVersion: '1.1.0',
+      latestVersionCode: 2,
+      minimumSupportedVersion: '1.0.0',
+      minimumVersionCode: 1,
+      forceUpdate: false,
+      optionalUpdate: true,
+    );
+    expect(optionalOnly.isForceUpdateRequired(installedVersionCode: 1), false);
+    expect(optionalOnly.isOptionalUpdateAvailable(installedVersionCode: 1), true);
 
-    expect(vikas?.name, 'VIKAS');
-    expect(vikas?.mobile, '8000094676');
-    expect(keval?.name, 'KEVAL');
-    expect(keval?.mobile, '9558385505');
-    expect(outsider, isNull);
+    const forceByMin = AppUpdatePolicy(
+      latestVersion: '1.2.0',
+      latestVersionCode: 3,
+      minimumSupportedVersion: '1.1.0',
+      minimumVersionCode: 2,
+      forceUpdate: true,
+    );
+    expect(forceByMin.isForceUpdateRequired(installedVersionCode: 1), true);
+    expect(forceByMin.isForceUpdateRequired(installedVersionCode: 2), true);
+    expect(forceByMin.isForceUpdateRequired(installedVersionCode: 3), false);
   });
 
-  test('CredentialsStorageService saves and clears remembered password',
-      () async {
-    final storage = CredentialsStorageService();
-
-    await storage.save(
-      email: '8000094676',
-      password: 'secret123',
-      rememberPassword: true,
-    );
-
-    final loaded = await storage.load();
-    expect(loaded.rememberPassword, true);
-    expect(loaded.email, '8000094676');
-    expect(loaded.password, 'secret123');
-
-    await storage.save(
-      email: '8000094676',
-      password: 'secret123',
-      rememberPassword: false,
-    );
-
-    final cleared = await storage.load();
-    expect(cleared.rememberPassword, false);
-    expect(cleared.email, isEmpty);
-    expect(cleared.password, isEmpty);
-  });
-
-  testWidgets('LoginScreen blocks non-owner mobile numbers', (tester) async {
-    final fakeSync = _FakeSyncService();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: LoginScreen(
-          syncService: fakeSync,
-          credentialsStorage: CredentialsStorageService(),
-        ),
+  test('SessionContext enforces status & subscription expiry checks', () {
+    final activeCtx = SessionContext(
+      user: const AppUserProfile(
+        id: 'v1',
+        role: AppUserRole.subVendor,
+        email: 'a@solar.in',
+        status: AccountStatus.active,
       ),
+      subscription: VendorSubscription(
+        id: 's1',
+        vendorId: 'v1',
+        planName: 'Annual Plan',
+        price: 3999,
+        startDate: DateTime.now().subtract(const Duration(days: 10)),
+        expiryDate: DateTime.now().add(const Duration(days: 300)),
+        status: 'active',
+      ),
+      updatePolicy: const AppUpdatePolicy(),
     );
-    await tester.pumpAndSettle();
+    expect(activeCtx.isSubVendorBlocked, false);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('login_mobile_field')),
-      '9876543210',
+    final expiredCtx = SessionContext(
+      user: const AppUserProfile(
+        id: 'v1',
+        role: AppUserRole.subVendor,
+        email: 'a@solar.in',
+        status: AccountStatus.active,
+      ),
+      subscription: VendorSubscription(
+        id: 's1',
+        vendorId: 'v1',
+        planName: 'Monthly Plan',
+        price: 499,
+        startDate: DateTime.now().subtract(const Duration(days: 40)),
+        expiryDate: DateTime.now().subtract(const Duration(days: 5)),
+        status: 'active',
+      ),
+      updatePolicy: const AppUpdatePolicy(),
     );
-    await tester.enterText(
-      find.byKey(const ValueKey('login_password_field')),
-      'password123',
-    );
-    await tester.tap(find.byKey(const ValueKey('login_submit_button')));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('Only registered owner mobile numbers are allowed'),
-      findsOneWidget,
-    );
-    expect(fakeSync.lastMobile, isNull);
+    expect(expiredCtx.isSubVendorBlocked, true);
   });
 
-  testWidgets('LoginScreen pre-fills remembered owner credentials and syncs', (
-    tester,
-  ) async {
+  testWidgets('SiyaAuthScreen displays branding, pre-fills credentials, signs in',
+      (tester) async {
     final storage = CredentialsStorageService();
     await storage.save(
-      email: '9558385505',
+      email: 'vendor@solar.in',
       password: 'password123',
       rememberPassword: true,
     );
 
-    final fakeSync = _FakeSyncService();
+    final fakePlatform = _FakePlatformService();
     var authenticated = false;
 
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
-        home: LoginScreen(
-          syncService: fakeSync,
+        home: SiyaAuthScreen(
+          platformService: fakePlatform,
           credentialsStorage: storage,
           onAuthenticated: () => authenticated = true,
         ),
@@ -148,46 +170,46 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('9558385505'), findsOneWidget);
+    expect(find.text(AppBranding.appName), findsOneWidget);
+    expect(find.text(AppBranding.developedBy), findsOneWidget);
+    expect(find.text('vendor@solar.in'), findsOneWidget);
     expect(find.text('password123'), findsOneWidget);
-    expect(find.text('KEVAL'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('login_submit_button')));
+    await tester.tap(find.byKey(const ValueKey('siya_login_submit')));
     await tester.pumpAndSettle();
 
-    expect(fakeSync.lastMobile, '9558385505');
-    expect(fakeSync.lastPassword, 'password123');
-    expect(fakeSync.syncTriggered, true);
+    expect(fakePlatform.lastLoginEmail, 'vendor@solar.in');
+    expect(fakePlatform.lastLoginPassword, 'password123');
     expect(authenticated, true);
   });
 
-  testWidgets('LoginScreen unchecking Remember password clears saved creds', (
-    tester,
-  ) async {
-    final storage = CredentialsStorageService();
-    await storage.save(
-      email: '8000094676',
-      password: 'mypassword',
-      rememberPassword: true,
+  testWidgets('AccountStatusGateScreen shows suspended message clearly',
+      (tester) async {
+    final suspended = SessionContext(
+      user: const AppUserProfile(
+        id: 'v1',
+        role: AppUserRole.subVendor,
+        email: 'a@solar.in',
+        status: AccountStatus.suspended,
+        statusReason: 'Pending verification',
+      ),
+      updatePolicy: const AppUpdatePolicy(supportPhone: '9000000000'),
     );
 
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light(),
-        home: LoginScreen(
-          syncService: _FakeSyncService(),
-          credentialsStorage: storage,
+        home: AccountStatusGateScreen(
+          session: suspended,
+          onRefresh: () {},
+          onSignOut: () {},
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('remember_password_checkbox')));
-    await tester.pumpAndSettle();
-
-    final afterUncheck = await storage.load();
-    expect(afterUncheck.rememberPassword, false);
-    expect(afterUncheck.email, isEmpty);
-    expect(afterUncheck.password, isEmpty);
+    expect(find.text('Account Suspended'), findsOneWidget);
+    expect(find.text('Note: Pending verification'), findsOneWidget);
+    expect(find.text('Phone: 9000000000'), findsOneWidget);
   });
 }

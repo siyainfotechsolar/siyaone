@@ -1,15 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/app_state.dart';
 import '../../../app/theme.dart';
+import '../../../core/constants/app_branding.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/tax_calculator.dart';
+import '../../../data/models/platform_models.dart';
 import '../../../data/models/proposal.dart';
-import '../../../data/services/supabase_sync_service.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/stat_card.dart';
+import '../common/gate_screens.dart';
 import '../components/component_master_screen.dart';
 import '../customers/customers_screen.dart';
 import '../invoices/invoice_form_screen.dart';
@@ -23,9 +26,17 @@ class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
     super.key,
     required this.appState,
+    this.session,
+    this.optionalUpdatePolicy,
+    this.onDismissOptionalUpdate,
+    this.onSignOut,
   });
 
   final AppState appState;
+  final SessionContext? session;
+  final AppUpdatePolicy? optionalUpdatePolicy;
+  final VoidCallback? onDismissOptionalUpdate;
+  final VoidCallback? onSignOut;
 
   Future<void> _convertProposalToInvoice(
     BuildContext context,
@@ -41,17 +52,16 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _confirmSignOut(
-    BuildContext context,
-    SupabaseSyncService syncService,
-  ) async {
-    final owner = syncService.currentOwner;
+  Future<void> _confirmSignOut(BuildContext context) async {
+    final ownerLabel = session?.vendorProfile?.ownerName ??
+        session?.user.email ??
+        'your account';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Sign Out?'),
         content: Text(
-          'Signed in as ${owner != null ? '${owner.name} (${owner.mobile})' : 'owner'}.\n\nSigning out clears local cached data from this device.',
+          'Signed in as $ownerLabel.',
         ),
         actions: [
           TextButton(
@@ -66,44 +76,23 @@ class DashboardScreen extends StatelessWidget {
       ),
     );
     if (confirmed == true) {
-      await syncService.signOut();
-    }
-  }
-
-  Future<void> _syncCentral(
-    BuildContext context,
-    SupabaseSyncService syncService,
-  ) async {
-    try {
-      await appState.syncFromCentralAndRefresh(syncService);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Central database synced.'),
-          backgroundColor: AppColors.secondaryGreen,
-        ),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Sync failed: $e'),
-          backgroundColor: AppColors.dangerRed,
-        ),
-      );
+      onSignOut?.call();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final syncService = SupabaseSyncService();
-    final owner = syncService.currentOwner;
+    final vendorBusiness = session?.vendorProfile?.businessName.trim() ?? '';
     return AnimatedBuilder(
       animation: appState,
       builder: (context, _) {
         final settings = appState.settings;
         final stats = appState.stats;
-        final hasCustomLogo = !settings.isLogoRemoved &&
+        final displayName = vendorBusiness.isNotEmpty
+            ? vendorBusiness
+            : settings.companyName;
+        final hasCustomLogo = !kIsWeb &&
+            !settings.isLogoRemoved &&
             settings.logoPath.isNotEmpty &&
             File(settings.logoPath).existsSync();
 
@@ -142,7 +131,7 @@ class DashboardScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        settings.companyName,
+                        displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -150,12 +139,12 @@ class DashboardScreen extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      Text(
-                        owner != null
-                            ? 'Central DB • ${owner.name} (${owner.mobile})'
-                            : 'Solar Proposals & Billing',
-                        style: const TextStyle(
-                          fontSize: 11.5,
+                      const Text(
+                        '${AppBranding.appName} • ${AppBranding.tagline}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
                           color: Color(0xFFD6E4F7),
                           fontWeight: FontWeight.w400,
                         ),
@@ -166,27 +155,10 @@ class DashboardScreen extends StatelessWidget {
               ],
             ),
             actions: [
-              if (syncService.isAllowedSession)
-                IconButton(
-                  tooltip: 'Sync Central Database',
-                  onPressed: appState.isSyncing
-                      ? null
-                      : () => _syncCentral(context, syncService),
-                  icon: appState.isSyncing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.sync_rounded),
-                ),
-              if (syncService.isAllowedSession)
+              if (onSignOut != null)
                 IconButton(
                   tooltip: 'Sign Out',
-                  onPressed: () => _confirmSignOut(context, syncService),
+                  onPressed: () => _confirmSignOut(context),
                   icon: const Icon(Icons.logout_rounded),
                 ),
               IconButton(
@@ -205,12 +177,16 @@ class DashboardScreen extends StatelessWidget {
           body: appState.isLoading
               ? const Center(child: CircularProgressIndicator())
               : RefreshIndicator(
-                  onRefresh: () => syncService.isAllowedSession
-                      ? appState.syncFromCentralAndRefresh(syncService)
-                      : appState.refresh(),
+                  onRefresh: appState.refresh,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      if (optionalUpdatePolicy != null &&
+                          onDismissOptionalUpdate != null)
+                        OptionalUpdateBanner(
+                          policy: optionalUpdatePolicy!,
+                          onDismiss: onDismissOptionalUpdate!,
+                        ),
                       const SectionHeader(title: 'Business Overview'),
                       GridView(
                         shrinkWrap: true,

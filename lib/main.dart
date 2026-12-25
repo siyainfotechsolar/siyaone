@@ -1,14 +1,18 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app/app_state.dart';
 import 'app/theme.dart';
 import 'core/config/supabase_config.dart';
-import 'data/db/database_helper.dart';
-import 'data/services/supabase_sync_service.dart';
-import 'ui/screens/auth/login_screen.dart';
+import 'core/constants/app_branding.dart';
+import 'data/models/platform_models.dart';
+import 'data/services/platform_service.dart';
+import 'ui/screens/admin/super_admin_dashboard_screen.dart';
+import 'ui/screens/auth/siya_auth_screen.dart';
+import 'ui/screens/common/gate_screens.dart';
 import 'ui/screens/dashboard/dashboard_screen.dart';
 
 Future<void> main() async {
@@ -23,66 +27,80 @@ Future<void> main() async {
       debugPrint('Supabase initialization skipped: $e');
     }
   }
-  runApp(const SunurjaSolarApp());
+  runApp(const SiyaSolarOneApp());
 }
 
-class SunurjaSolarApp extends StatefulWidget {
-  const SunurjaSolarApp({super.key});
+class SiyaSolarOneApp extends StatefulWidget {
+  const SiyaSolarOneApp({super.key});
 
   @override
-  State<SunurjaSolarApp> createState() => _SunurjaSolarAppState();
+  State<SiyaSolarOneApp> createState() => _SiyaSolarOneAppState();
 }
 
-class _SunurjaSolarAppState extends State<SunurjaSolarApp> {
+class _SiyaSolarOneAppState extends State<SiyaSolarOneApp> {
   final AppState _appState = AppState();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-  late final SupabaseSyncService _syncService;
+  late final PlatformService _platformService;
   StreamSubscription<AuthState>? _authSub;
-  bool _isSignedIn = false;
+
+  bool _bootstrapping = true;
+  bool _optionalBannerDismissed = false;
+  AppUpdatePolicy _publicPolicy = const AppUpdatePolicy();
+  SessionContext? _session;
 
   @override
   void initState() {
     super.initState();
-    _syncService = SupabaseSyncService();
-    DatabaseHelper.instance.attachCentralSync(_syncService);
-
-    // Enforce owner-only session: reject any non-owner cached sessions.
-    if (_syncService.currentUser != null && !_syncService.isAllowedSession) {
-      _isSignedIn = false;
-      _syncService.signOut();
-    } else {
-      _isSignedIn = _syncService.isAllowedSession;
-    }
-
+    _platformService = PlatformService();
     _bootstrap();
 
-    _authSub = _syncService.authStateChanges.listen((authState) {
-      final allowedNow =
-          authState.session != null && _syncService.isAllowedSession;
-      if (authState.session != null && !_syncService.isAllowedSession) {
-        _syncService.signOut();
-        return;
-      }
+    _authSub = _platformService.authStateChanges.listen((authState) {
       if (!mounted) return;
-      if (allowedNow == _isSignedIn) return;
-      setState(() => _isSignedIn = allowedNow);
-      if (allowedNow) {
-        _appState.refresh();
-      } else {
+      if (authState.session == null) {
+        setState(() => _session = null);
         _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      } else {
+        _refreshSession();
       }
     });
   }
 
   Future<void> _bootstrap() async {
-    await _appState.initialize();
-    if (_isSignedIn) {
-      try {
-        await _appState.syncFromCentralAndRefresh(_syncService);
-      } catch (e) {
-        debugPrint('Initial central sync failed: $e');
-      }
+    if (!kIsWeb) {
+      await _appState.initialize();
     }
+    await _refreshSession();
+  }
+
+  Future<void> _refreshSession() async {
+    if (!mounted) return;
+    setState(() => _bootstrapping = true);
+    try {
+      final policy = await _platformService.fetchPublicUpdatePolicy();
+      SessionContext? ctx;
+      if (_platformService.currentAuthUser != null) {
+        ctx = await _platformService.fetchSessionContext();
+      }
+      if (!mounted) return;
+      setState(() {
+        _publicPolicy = ctx?.updatePolicy ?? policy;
+        _session = ctx;
+        _bootstrapping = false;
+      });
+    } catch (e) {
+      debugPrint('Session bootstrap fallback: $e');
+      if (!mounted) return;
+      setState(() {
+        _bootstrapping = false;
+      });
+    }
+  }
+
+  Future<void> _signOut() async {
+    await _platformService.signOut();
+    if (!mounted) return;
+    setState(() => _session = null);
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 
   @override
@@ -92,23 +110,102 @@ class _SunurjaSolarAppState extends State<SunurjaSolarApp> {
     super.dispose();
   }
 
+  Widget _buildHome() {
+    if (_bootstrapping) {
+      return const Scaffold(
+        backgroundColor: AppColors.surfaceTint,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.solar_power_rounded,
+                size: 56,
+                color: AppColors.primaryDarkBlue,
+              ),
+              SizedBox(height: 12),
+              Text(
+                AppBranding.appName,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primaryDarkBlue,
+                ),
+              ),
+              SizedBox(height: 16),
+              CircularProgressIndicator(),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final session = _session;
+    final policy = session?.updatePolicy ?? _publicPolicy;
+
+    if (!kIsWeb &&
+        !(session?.isSuperAdmin ?? false) &&
+        policy.isForceUpdateRequired()) {
+      return ForceUpdateScreen(
+        policy: policy,
+        onRetry: _refreshSession,
+      );
+    }
+
+    if (session == null) {
+      return SiyaAuthScreen(
+        platformService: _platformService,
+        onAuthenticated: _refreshSession,
+      );
+    }
+
+    if (session.isSuperAdmin) {
+      return SuperAdminDashboardScreen(
+        session: session,
+        platformService: _platformService,
+        onSignOut: _signOut,
+      );
+    }
+
+    if (policy.maintenanceMode) {
+      return MaintenanceScreen(
+        policy: policy,
+        onRetry: _refreshSession,
+        onSignOut: _signOut,
+      );
+    }
+
+    if (session.isSubVendorBlocked) {
+      return AccountStatusGateScreen(
+        session: session,
+        onRefresh: _refreshSession,
+        onSignOut: _signOut,
+      );
+    }
+
+    final showOptionalUpdate = !_optionalBannerDismissed &&
+        !kIsWeb &&
+        policy.isOptionalUpdateAvailable();
+
+    return DashboardScreen(
+      appState: _appState,
+      session: session,
+      optionalUpdatePolicy: showOptionalUpdate ? policy : null,
+      onDismissOptionalUpdate: () {
+        setState(() => _optionalBannerDismissed = true);
+      },
+      onSignOut: _signOut,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      title: 'Sunurja Solar',
+      title: AppBranding.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      home: _isSignedIn
-          ? DashboardScreen(appState: _appState)
-          : LoginScreen(
-              syncService: _syncService,
-              onAuthenticated: () {
-                if (!mounted) return;
-                setState(() => _isSignedIn = true);
-                _appState.refresh();
-              },
-            ),
+      home: _buildHome(),
     );
   }
 }

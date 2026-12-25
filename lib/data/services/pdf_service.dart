@@ -552,13 +552,14 @@ class PdfService {
                             spacing: 10,
                             runSpacing: 2,
                             children: [
-                              pw.Text(
-                                'Owner Mob: ${company.mobile.trim().isNotEmpty ? company.mobile.trim() : CompanySettings.defaultOwnerMobiles}',
-                                style: pw.TextStyle(
-                                  fontSize: 8.2,
-                                  fontWeight: pw.FontWeight.bold,
+                              if (company.mobile.trim().isNotEmpty)
+                                pw.Text(
+                                  'Mob: ${company.mobile.trim()}',
+                                  style: pw.TextStyle(
+                                    fontSize: 8.2,
+                                    fontWeight: pw.FontWeight.bold,
+                                  ),
                                 ),
-                              ),
                               if (company.whatsappNumber.isNotEmpty)
                                 pw.Text(
                                   'WhatsApp: ${company.whatsappNumber}',
