@@ -137760,7 +137760,7 @@ c=A
 b="p_device_id"
 s=3
 return A.c(p.D7(),$async$Fx)
-case 3:e=c.W([b,a0,"p_platform",p.gaJs(),"p_app_version","1.0.0"],g,f)
+case 3:e=c.W([b,a0,"p_platform",p.gaJs(),"p_app_version","1.0.1"],g,f)
 d=h.CW
 d===$&&A.a()
 d.b.M(0,A.mS(h.x,g,g))
@@ -154154,7 +154154,7 @@ B.eC=new A.mK(1,"resumed")
 B.lE=new A.mK(2,"inactive")
 B.lF=new A.mK(3,"hidden")
 B.qK=new A.mK(4,"paused")
-B.hL=new A.HK("1.0.0","1.0.0",1,1,!1,!1,"","",!1,"SIYA SOLARONE is under scheduled maintenance. Please check back shortly.","","","")
+B.hL=new A.HK("1.0.1","1.0.1",2,2,!1,!1,"","",!1,"SIYA SOLARONE is under scheduled maintenance. Please check back shortly.","","","")
 B.V3=new A.Wi("sub_vendor",1,"subVendor")
 B.qL=new A.Wi("super_admin",0,"superAdmin")
 B.V4=new A.Wo(!1,127)
