@@ -27,6 +27,7 @@ class _ProposalItemDraft {
   String unit;
   final TextEditingController purchaseRateCtrl;
   final TextEditingController rateCtrl;
+  String itemCategory;
   bool expanded;
 
   _ProposalItemDraft({
@@ -39,8 +40,9 @@ class _ProposalItemDraft {
     this.unit = 'Nos',
     double purchaseRate = 0,
     double rate = 0,
+    this.itemCategory = 'Other Components',
     this.expanded = true,
-  }) : descCtrl = TextEditingController(text: description),
+  })  : descCtrl = TextEditingController(text: description),
         qtyCtrl = TextEditingController(
           text: quantity == quantity.roundToDouble()
               ? quantity.toInt().toString()
@@ -68,6 +70,11 @@ class _ProposalItemDraft {
         (qty < 0 ? 0 : qty) * (rate < 0 ? 0 : rate),
       );
 
+  bool get isPanelOrInverter {
+    final inferred = ProposalItem.inferCategory(descCtrl.text, itemCategory);
+    return inferred == 'Solar Panels' || inferred == 'Inverters';
+  }
+
   Map<String, dynamic> toJson() => {
         'component_id': componentId,
         'description': descCtrl.text,
@@ -78,6 +85,7 @@ class _ProposalItemDraft {
         'unit': unit,
         'purchase_rate': purchaseRate,
         'rate': rate,
+        'item_category': itemCategory,
       };
 
   void dispose() {
@@ -95,12 +103,14 @@ class ProposalFormScreen extends StatefulWidget {
     this.existingProposal,
     this.initialCustomer,
     this.isCloneSeed = false,
+    this.panelInverterOnlyMode = false,
   });
 
   final AppState appState;
   final Proposal? existingProposal;
   final Customer? initialCustomer;
   final bool isCloneSeed;
+  final bool panelInverterOnlyMode;
 
   @override
   State<ProposalFormScreen> createState() => _ProposalFormScreenState();
@@ -158,12 +168,15 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
 
   final List<_ProposalItemDraft> _items = [];
   int? _savedProposalId;
+  int? _siteId;
+  int? _copiedFromProposalId;
   String _createdAt = '';
   bool _editMaterialList = false;
   bool _initializing = true;
   bool _saving = false;
 
   bool get _isEditing => _savedProposalId != null;
+  bool get _piOnly => widget.panelInverterOnlyMode;
 
   @override
   void initState() {
@@ -198,6 +211,8 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
         _savedProposalId = existing.id;
         _createdAt = existing.createdAt;
       }
+      _siteId = existing.siteId;
+      _copiedFromProposalId = existing.copiedFromProposalId;
       _customerId = existing.customerId;
       _proposalDate =
           DateTime.tryParse(existing.proposalDate) ?? DateTime.now();
@@ -265,6 +280,10 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
             unit: item.unit,
             purchaseRate: item.purchaseRate,
             rate: item.rate,
+            itemCategory: ProposalItem.inferCategory(
+              item.description,
+              item.itemCategory,
+            ),
           ),
         );
       }
@@ -755,6 +774,10 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
             rate: entry.value.rate,
             amount: entry.value.amount,
             sortOrder: entry.key,
+            itemCategory: ProposalItem.inferCategory(
+              entry.value.descCtrl.text.trim(),
+              entry.value.itemCategory,
+            ),
           ),
         )
         .toList();
@@ -770,6 +793,8 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
       customerMobile: _custMobileCtrl.text.trim(),
       customerAddress: _custAddressCtrl.text.trim(),
       consumerNumber: _consumerNoCtrl.text.trim(),
+      siteId: _siteId,
+      copiedFromProposalId: _copiedFromProposalId,
       systemCapacityKw: double.tryParse(_capacityKwCtrl.text.trim()) ?? 0,
       panelBrand: _panelBrandName,
       panelModel: _panelModelName,
@@ -962,9 +987,11 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.isCloneSeed
-              ? 'Clone Proposal'
-              : (_isEditing ? 'Edit Proposal' : 'New Solar Proposal'),
+          _piOnly
+              ? 'Change Panel / Inverter'
+              : (widget.isCloneSeed
+                  ? 'Clone Proposal'
+                  : (_isEditing ? 'Edit Proposal' : 'New Solar Proposal')),
         ),
         actions: [
           if (_isEditing)
@@ -993,22 +1020,32 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                       margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppColors.secondaryGreenLight,
+                        color: _piOnly
+                            ? const Color(0xFFFFF8E1)
+                            : AppColors.secondaryGreenLight,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: AppColors.secondaryGreen),
+                        border: Border.all(
+                          color: _piOnly
+                              ? AppColors.warningAmber
+                              : AppColors.secondaryGreen,
+                        ),
                       ),
-                      child: const Row(
+                      child: Row(
                         children: [
                           Icon(
-                            Icons.copy_rounded,
-                            color: AppColors.secondaryGreen,
+                            _piOnly ? Icons.swap_horiz_rounded : Icons.copy_rounded,
+                            color: _piOnly
+                                ? AppColors.warningAmber
+                                : AppColors.secondaryGreen,
                             size: 20,
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Cloned Proposal: New number & dates assigned. Edit freely — original proposal will remain unchanged.',
-                              style: TextStyle(
+                              _piOnly
+                                  ? 'Panel & Inverter Only Change Mode: Only Solar Panel and Solar Inverter can be modified. Structure, cables, electricals, customer details & terms remain locked. Original proposal stays untouched.'
+                                  : 'Cloned Proposal: New number & dates assigned. Edit freely — original proposal will remain unchanged.',
+                              style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.primaryDarkBlue,
@@ -1061,67 +1098,80 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                   const SizedBox(height: 18),
                   SectionHeader(
                     title: 'Customer Information',
-                    trailing: TextButton.icon(
-                      onPressed: () async {
-                        final picked = await CustomerPickerSheet.show(
-                          context,
-                          widget.appState,
-                        );
-                        if (picked != null) {
-                          setState(() => _applyCustomer(picked));
-                          _autoSaveDraft();
-                        }
-                      },
-                      icon: const Icon(Icons.people_alt_outlined, size: 18),
-                      label: const Text('Select Customer'),
-                    ),
+                    trailing: _piOnly
+                        ? const Chip(label: Text('Locked'))
+                        : TextButton.icon(
+                            onPressed: () async {
+                              final picked = await CustomerPickerSheet.show(
+                                context,
+                                widget.appState,
+                              );
+                              if (picked != null) {
+                                setState(() => _applyCustomer(picked));
+                                _autoSaveDraft();
+                              }
+                            },
+                            icon: const Icon(Icons.people_alt_outlined, size: 18),
+                            label: const Text('Select Customer'),
+                          ),
                   ),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        children: [
-                          TextFormField(
-                            controller: _custNameCtrl,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                              labelText: 'Customer Name *',
-                              prefixIcon: Icon(Icons.person_outline),
-                            ),
-                            validator: (v) => v == null || v.trim().isEmpty
-                                ? 'Required'
-                                : null,
+                  AbsorbPointer(
+                    absorbing: _piOnly,
+                    child: Opacity(
+                      opacity: _piOnly ? 0.72 : 1,
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            children: [
+                              TextFormField(
+                                controller: _custNameCtrl,
+                                readOnly: _piOnly,
+                                textCapitalization: TextCapitalization.words,
+                                decoration: const InputDecoration(
+                                  labelText: 'Customer Name *',
+                                  prefixIcon: Icon(Icons.person_outline),
+                                ),
+                                validator: (v) => v == null || v.trim().isEmpty
+                                    ? 'Required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _custMobileCtrl,
+                                readOnly: _piOnly,
+                                keyboardType: TextInputType.phone,
+                                decoration: const InputDecoration(
+                                  labelText: 'Mobile Number *',
+                                  prefixIcon: Icon(Icons.phone_outlined),
+                                ),
+                                validator: (v) => v == null || v.trim().isEmpty
+                                    ? 'Required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _custAddressCtrl,
+                                readOnly: _piOnly,
+                                maxLines: 2,
+                                decoration: const InputDecoration(
+                                  labelText: 'Address',
+                                  prefixIcon: Icon(Icons.location_on_outlined),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _consumerNoCtrl,
+                                readOnly: _piOnly,
+                                decoration: const InputDecoration(
+                                  labelText: 'Consumer Number (Optional)',
+                                  prefixIcon:
+                                      Icon(Icons.electric_meter_outlined),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _custMobileCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(
-                              labelText: 'Mobile Number *',
-                              prefixIcon: Icon(Icons.phone_outlined),
-                            ),
-                            validator: (v) => v == null || v.trim().isEmpty
-                                ? 'Required'
-                                : null,
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _custAddressCtrl,
-                            maxLines: 2,
-                            decoration: const InputDecoration(
-                              labelText: 'Address',
-                              prefixIcon: Icon(Icons.location_on_outlined),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _consumerNoCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Consumer Number (Optional)',
-                              prefixIcon: Icon(Icons.electric_meter_outlined),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1316,42 +1366,57 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                             childrenPadding: const EdgeInsets.only(top: 6),
                             initiallyExpanded: _structureType.isNotEmpty ||
                                 _estGenCtrl.text.trim().isNotEmpty,
-                            title: const Text(
-                              'Optional: Structure & Est. Generation',
-                              style: TextStyle(
+                            title: Text(
+                              _piOnly
+                                  ? 'Structure & Est. Generation (Locked)'
+                                  : 'Optional: Structure & Est. Generation',
+                              style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.textSecondary,
                               ),
                             ),
                             children: [
-                              SearchableMasterDropdown(
-                                label: 'Structure Type',
-                                valueText: _structureType,
-                                loadOptions: () => db.getSpecifications(),
-                                onAddNew: (name) =>
-                                    db.upsertSpecification(name),
-                                onSelected: (opt) {
-                                  setState(() {
-                                    _structureType = opt.name;
-                                    _syncSpecsToDefaultItems();
-                                  });
-                                  _autoSaveDraft();
-                                },
-                                onClear: () {
-                                  setState(() {
-                                    _structureType = '';
-                                    _syncSpecsToDefaultItems();
-                                  });
-                                  _autoSaveDraft();
-                                },
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _estGenCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Estimated Generation (Optional)',
-                                  hintText: 'e.g. ~12 Units / Day',
+                              AbsorbPointer(
+                                absorbing: _piOnly,
+                                child: Opacity(
+                                  opacity: _piOnly ? 0.72 : 1,
+                                  child: Column(
+                                    children: [
+                                      SearchableMasterDropdown(
+                                        label: 'Structure Type',
+                                        valueText: _structureType,
+                                        loadOptions: () =>
+                                            db.getSpecifications(),
+                                        onAddNew: (name) =>
+                                            db.upsertSpecification(name),
+                                        onSelected: (opt) {
+                                          setState(() {
+                                            _structureType = opt.name;
+                                            _syncSpecsToDefaultItems();
+                                          });
+                                          _autoSaveDraft();
+                                        },
+                                        onClear: () {
+                                          setState(() {
+                                            _structureType = '';
+                                            _syncSpecsToDefaultItems();
+                                          });
+                                          _autoSaveDraft();
+                                        },
+                                      ),
+                                      const SizedBox(height: 12),
+                                      TextFormField(
+                                        controller: _estGenCtrl,
+                                        readOnly: _piOnly,
+                                        decoration: const InputDecoration(
+                                          labelText:
+                                              'Estimated Generation (Optional)',
+                                          hintText: 'e.g. ~12 Units / Day',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
@@ -1443,53 +1508,56 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                       ),
                     ),
                   ] else ...[
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: _autoPopulateItemsFromSpecs,
-                        icon: const Icon(
-                          Icons.playlist_add_check_outlined,
-                          size: 17,
+                    if (!_piOnly) ...[
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _autoPopulateItemsFromSpecs,
+                          icon: const Icon(
+                            Icons.playlist_add_check_outlined,
+                            size: 17,
+                          ),
+                          label: const Text('Reset Default List'),
                         ),
-                        label: const Text('Reset Default List'),
                       ),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _addFromComponentMaster,
-                            icon: const Icon(
-                              Icons.playlist_add_rounded,
-                              size: 19,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: _addFromComponentMaster,
+                              icon: const Icon(
+                                Icons.playlist_add_rounded,
+                                size: 19,
+                              ),
+                              label: const Text('From Master'),
                             ),
-                            label: const Text('From Master'),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              setState(
-                                () => _items.add(
-                                  _ProposalItemDraft(expanded: true),
-                                ),
-                              );
-                              _autoSaveDraft();
-                            },
-                            icon: const Icon(
-                              Icons.add_circle_outline,
-                              size: 18,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                setState(
+                                  () => _items.add(
+                                    _ProposalItemDraft(expanded: true),
+                                  ),
+                                );
+                                _autoSaveDraft();
+                              },
+                              icon: const Icon(
+                                Icons.add_circle_outline,
+                                size: 18,
+                              ),
+                              label: const Text('Custom Item'),
                             ),
-                            label: const Text('Custom Item'),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     ..._items.asMap().entries.map((entry) {
                       final idx = entry.key;
                       final item = entry.value;
+                      final isItemLocked = _piOnly && !item.isPanelOrInverter;
                       final metaLine = [
                         if (item.brandName.isNotEmpty) item.brandName,
                         if (item.modelName.isNotEmpty) item.modelName,
@@ -1498,6 +1566,7 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Card(
+                          color: isItemLocked ? Colors.grey.shade100 : null,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Column(
@@ -1506,10 +1575,14 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                                 Row(
                                   children: [
                                     Text(
-                                      'Item #${idx + 1}',
-                                      style: const TextStyle(
+                                      isItemLocked
+                                          ? 'Item #${idx + 1} (Locked)'
+                                          : 'Item #${idx + 1}',
+                                      style: TextStyle(
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.primaryDarkBlue,
+                                        color: isItemLocked
+                                            ? AppColors.textSecondary
+                                            : AppColors.primaryDarkBlue,
                                       ),
                                     ),
                                     const Spacer(),
@@ -1534,7 +1607,7 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                                         size: 20,
                                       ),
                                     ),
-                                    if (_items.length > 1)
+                                    if (_items.length > 1 && !_piOnly)
                                       IconButton(
                                         tooltip: 'Remove Item',
                                         onPressed: () {
@@ -1553,6 +1626,14 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                                       ),
                                   ],
                                 ),
+                                AbsorbPointer(
+                                  absorbing: isItemLocked,
+                                  child: Opacity(
+                                    opacity: isItemLocked ? 0.72 : 1,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
                                 if (!item.expanded)
                                   InkWell(
                                     onTap: () =>
@@ -1705,6 +1786,10 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                                       ),
                                     ),
                                   ],
+                                ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -2159,9 +2244,12 @@ class _ProposalFormScreenState extends State<ProposalFormScreen> {
                       children: [
                         TextFormField(
                           controller: _termsCtrl,
+                          readOnly: _piOnly,
                           maxLines: 5,
-                          decoration: const InputDecoration(
-                            labelText: 'Terms & Conditions',
+                          decoration: InputDecoration(
+                            labelText: _piOnly
+                                ? 'Terms & Conditions (Locked)'
+                                : 'Terms & Conditions',
                             alignLabelWithHint: true,
                           ),
                         ),

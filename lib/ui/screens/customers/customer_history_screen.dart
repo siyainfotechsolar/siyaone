@@ -6,12 +6,14 @@ import '../../../core/constants/solar_presets.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/db/database_helper.dart';
 import '../../../data/models/customer.dart';
+import '../../../data/models/customer_site.dart';
 import '../../../data/models/invoice.dart';
 import '../../../data/models/proposal.dart';
 import '../../../data/services/pdf_service.dart';
 import '../invoices/invoice_form_screen.dart';
 import '../pdf/pdf_preview_screen.dart';
 import '../proposals/proposal_form_screen.dart';
+import '../sites/site_survey_form_screen.dart';
 import 'customer_form_screen.dart';
 
 class CustomerHistoryScreen extends StatefulWidget {
@@ -30,6 +32,7 @@ class CustomerHistoryScreen extends StatefulWidget {
 
 class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   late Customer _customer;
+  List<CustomerSite> _sites = [];
   List<Proposal> _proposals = [];
   List<Invoice> _invoices = [];
   bool _loading = true;
@@ -45,6 +48,9 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
     if (_customer.id == null) return;
     setState(() => _loading = true);
     final freshCust = await DatabaseHelper.instance.getCustomerById(_customer.id!);
+    final sites = await DatabaseHelper.instance.getCustomerSites(
+      customerId: _customer.id,
+    );
     final props = await DatabaseHelper.instance.getProposals(
       customerId: _customer.id,
     );
@@ -54,6 +60,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
     if (!mounted) return;
     setState(() {
       if (freshCust != null) _customer = freshCust;
+      _sites = sites;
       _proposals = props;
       _invoices = invs;
       _loading = false;
@@ -106,8 +113,10 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final totalInvoiced = _invoices.fold<double>(0, (s, i) => s + i.grandTotal);
+    final totalPaid = _invoices.fold<double>(0, (s, i) => s + i.receivedAmount);
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: Text(_customer.name),
@@ -200,6 +209,24 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                           onPressed: () async {
                             await Navigator.of(context).push(
                               MaterialPageRoute(
+                                builder: (_) => SiteSurveyFormScreen(
+                                  appState: widget.appState,
+                                  initialCustomer: _customer,
+                                ),
+                              ),
+                            );
+                            await _loadHistory();
+                          },
+                          icon: const Icon(Icons.add_location_alt_outlined, size: 17),
+                          label: const Text('Add Site'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
                                 builder: (_) => ProposalFormScreen(
                                   appState: widget.appState,
                                   initialCustomer: _customer,
@@ -208,11 +235,11 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                             );
                             await _loadHistory();
                           },
-                          icon: const Icon(Icons.note_add_outlined, size: 18),
-                          label: const Text('New Proposal'),
+                          icon: const Icon(Icons.note_add_outlined, size: 17),
+                          label: const Text('Proposal'),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: () async {
@@ -226,12 +253,23 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                             );
                             await _loadHistory();
                           },
-                          icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                          label: const Text('New Invoice'),
+                          icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                          label: const Text('Invoice'),
                         ),
                       ),
                     ],
                   ),
+                  if (totalInvoiced > 0) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Invoiced: ${AppFormatters.currencyCompact(totalInvoiced)}  •  Received: ${AppFormatters.currencyCompact(totalPaid)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.secondaryGreen,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -241,6 +279,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                 labelColor: AppColors.primaryDarkBlue,
                 indicatorColor: AppColors.secondaryGreen,
                 tabs: [
+                  Tab(text: 'Sites (${_sites.length})'),
                   Tab(text: 'Proposals (${_proposals.length})'),
                   Tab(text: 'Invoices (${_invoices.length})'),
                 ],
@@ -251,6 +290,50 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   ? const Center(child: CircularProgressIndicator())
                   : TabBarView(
                       children: [
+                        _sites.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  'No solar sites recorded for this customer.',
+                                  style: TextStyle(color: AppColors.textSecondary),
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.all(16),
+                                itemCount: _sites.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 8),
+                                itemBuilder: (_, i) {
+                                  final s = _sites[i];
+                                  return Card(
+                                    child: ListTile(
+                                      onTap: () async {
+                                        await Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => SiteSurveyFormScreen(
+                                              appState: widget.appState,
+                                              existingSite: s,
+                                            ),
+                                          ),
+                                        );
+                                        await _loadHistory();
+                                      },
+                                      title: Text(
+                                        s.siteName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        '${s.roofType} • DC: ${s.totalDcKw.toStringAsFixed(2)} kW • Cost: ${AppFormatters.currencyCompact(s.totalSiteCost)}',
+                                      ),
+                                      trailing: Chip(
+                                        label: Text(s.siteStatus),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                         _proposals.isEmpty
                             ? const Center(
                                 child: Text(

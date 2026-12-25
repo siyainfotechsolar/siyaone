@@ -7,9 +7,14 @@ import '../../data/models/component_master.dart';
 import '../screens/components/component_form_screen.dart';
 
 class ComponentPickerSheet extends StatefulWidget {
-  const ComponentPickerSheet({super.key});
+  const ComponentPickerSheet({super.key, this.initialCategoryName});
 
-  static Future<SolarComponent?> show(BuildContext context) {
+  final String? initialCategoryName;
+
+  static Future<SolarComponent?> show(
+    BuildContext context, {
+    String? initialCategoryName,
+  }) {
     return showModalBottomSheet<SolarComponent>(
       context: context,
       isScrollControlled: true,
@@ -17,7 +22,8 @@ class ComponentPickerSheet extends StatefulWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: (_) => const ComponentPickerSheet(),
+      builder: (_) =>
+          ComponentPickerSheet(initialCategoryName: initialCategoryName),
     );
   }
 
@@ -35,7 +41,7 @@ class _ComponentPickerSheetState extends State<ComponentPickerSheet> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _load(selectInitial: true);
   }
 
   @override
@@ -44,10 +50,22 @@ class _ComponentPickerSheetState extends State<ComponentPickerSheet> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool selectInitial = false}) async {
     setState(() => _loading = true);
     final db = DatabaseHelper.instance;
     final cats = await db.getCategories();
+    if (selectInitial &&
+        _categoryId == null &&
+        widget.initialCategoryName != null) {
+      final match = cats.where(
+        (c) =>
+            c.name.trim().toLowerCase() ==
+            widget.initialCategoryName!.trim().toLowerCase(),
+      );
+      if (match.isNotEmpty) {
+        _categoryId = match.first.id;
+      }
+    }
     final comps = await db.getComponents(
       categoryId: _categoryId,
       query: _searchCtrl.text,

@@ -12,6 +12,7 @@ import '../../core/utils/tax_calculator.dart';
 import '../models/company_settings.dart';
 import '../models/component_master.dart';
 import '../models/customer.dart';
+import '../models/customer_site.dart';
 import '../models/invoice.dart';
 import '../models/proposal.dart';
 import 'schema_v10.dart';
@@ -683,6 +684,13 @@ class DatabaseHelper {
     const categories = [
       'Solar Panels',
       'Inverters',
+      'Structure',
+      'ACDB / DCDB',
+      'Cables',
+      'Earthing',
+      'Electrical Accessories',
+      'Installation',
+      'Other Components',
       'Mounting Structure',
       'Electrical Components',
       'Cables & Connectors',
@@ -1702,8 +1710,9 @@ class DatabaseHelper {
     }
     final rows = await db.query(
       'customers',
-      where: 'name LIKE ? OR mobile LIKE ? OR village_city LIKE ?',
-      whereArgs: ['%$q%', '%$q%', '%$q%'],
+      where:
+          'name LIKE ? OR mobile LIKE ? OR alternate_mobile LIKE ? OR village LIKE ? OR village_city LIKE ? OR taluka LIKE ? OR district LIKE ? OR consumer_number LIKE ?',
+      whereArgs: List.filled(8, '%$q%'),
       orderBy: 'name COLLATE NOCASE ASC',
     );
     return rows.map(Customer.fromMap).toList();
@@ -1799,6 +1808,8 @@ class DatabaseHelper {
       advanceAmount: original.advanceAmount,
       balanceAmount: original.balanceAmount,
       termsAndConditions: original.termsAndConditions,
+      siteId: original.siteId,
+      copiedFromProposalId: original.id,
       items: original.items
           .map(
             (item) => ProposalItem(
@@ -1815,10 +1826,92 @@ class DatabaseHelper {
               rate: item.rate,
               amount: item.amount,
               sortOrder: item.sortOrder,
+              itemCategory: item.itemCategory,
             ),
           )
           .toList(),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Customer Sites (Site Survey & Calculation)
+  // ---------------------------------------------------------------------------
+
+  Future<int> saveCustomerSite(CustomerSite site) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final map = site
+        .copyWith(
+          createdAt: site.createdAt.isEmpty ? now : site.createdAt,
+          updatedAt: now,
+        )
+        .toMap();
+    int id;
+    if (site.id == null) {
+      map.remove('id');
+      id = await db.insert('customer_sites', map);
+    } else {
+      id = site.id!;
+      await db.update(
+        'customer_sites',
+        map,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await _markRowPendingAndQueue(db, 'customer_sites', id, now);
+    onLocalMutation?.call();
+    return id;
+  }
+
+  Future<List<CustomerSite>> getCustomerSites({
+    int? customerId,
+    String query = '',
+  }) async {
+    final db = await database;
+    final whereParts = <String>["(cs.deleted_at = '' OR cs.deleted_at IS NULL)"];
+    final args = <Object?>[];
+    if (customerId != null) {
+      whereParts.add('cs.customer_id = ?');
+      args.add(customerId);
+    }
+    final q = query.trim();
+    if (q.isNotEmpty) {
+      whereParts.add(
+        '(cs.site_name LIKE ? OR cs.site_address LIKE ? OR c.name LIKE ? OR cs.panel_brand LIKE ? OR cs.inverter_brand LIKE ?)',
+      );
+      args.addAll(List.filled(5, '%$q%'));
+    }
+    final rows = await db.rawQuery('''
+      SELECT cs.*, COALESCE(c.name, '') AS customer_name
+      FROM customer_sites cs
+      LEFT JOIN customers c ON c.id = cs.customer_id
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY cs.updated_at DESC, cs.id DESC
+    ''', args);
+    return rows.map(CustomerSite.fromMap).toList();
+  }
+
+  Future<CustomerSite?> getCustomerSiteById(int id) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT cs.*, COALESCE(c.name, '') AS customer_name
+      FROM customer_sites cs
+      LEFT JOIN customers c ON c.id = cs.customer_id
+      WHERE cs.id = ?
+      LIMIT 1
+    ''', [id]);
+    if (rows.isEmpty) return null;
+    return CustomerSite.fromMap(rows.first);
+  }
+
+  Future<void> deleteCustomerSite(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'customer_sites', id);
+      await txn.delete('customer_sites', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
   }
 
   Future<String> _ensureUniqueDocNumber(

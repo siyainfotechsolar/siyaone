@@ -22,6 +22,7 @@ import '../proposals/proposal_form_screen.dart';
 import '../proposals/proposals_screen.dart';
 import '../settings/backup_restore_screen.dart';
 import '../settings/company_settings_screen.dart';
+import '../sites/customer_sites_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
@@ -339,6 +340,18 @@ class DashboardScreen extends StatelessWidget {
                               MaterialPageRoute(
                                 builder: (_) =>
                                     CustomersScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          _ActionTile(
+                            title: 'Site Calculation',
+                            subtitle: 'Survey, Structure & BOM',
+                            icon: Icons.calculate_rounded,
+                            color: AppColors.secondaryGreen,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomerSitesScreen(appState: appState),
                               ),
                             ),
                           ),

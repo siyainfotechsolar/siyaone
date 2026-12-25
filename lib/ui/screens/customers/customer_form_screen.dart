@@ -24,11 +24,17 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _mobileCtrl;
+  late final TextEditingController _altMobileCtrl;
   late final TextEditingController _addressCtrl;
   late final TextEditingController _villageCtrl;
+  late final TextEditingController _talukaCtrl;
   late final TextEditingController _districtCtrl;
   late final TextEditingController _consumerCtrl;
+  late final TextEditingController _sanctionLoadCtrl;
+  late final TextEditingController _monthlyUnitsCtrl;
   late final TextEditingController _gstCtrl;
+  late final TextEditingController _remarksCtrl;
+  late String _customerType;
 
   bool _saving = false;
 
@@ -40,69 +46,81 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
     final c = widget.existingCustomer;
     _nameCtrl = TextEditingController(text: c?.name ?? '');
     _mobileCtrl = TextEditingController(text: c?.mobile ?? '');
+    _altMobileCtrl = TextEditingController(text: c?.alternateMobile ?? '');
     _addressCtrl = TextEditingController(text: c?.address ?? '');
-    _villageCtrl = TextEditingController(text: c?.villageCity ?? '');
+    _villageCtrl = TextEditingController(text: c?.effectiveVillage ?? '');
+    _talukaCtrl = TextEditingController(text: c?.taluka ?? '');
     _districtCtrl = TextEditingController(text: c?.district ?? '');
     _consumerCtrl = TextEditingController(text: c?.consumerNumber ?? '');
+    _sanctionLoadCtrl = TextEditingController(text: c?.sanctionLoad ?? '');
+    _monthlyUnitsCtrl = TextEditingController(
+      text: (c?.monthlyUnits ?? 0) > 0
+          ? c!.monthlyUnits.toStringAsFixed(0)
+          : '',
+    );
     _gstCtrl = TextEditingController(text: c?.gstNumber ?? '');
+    _remarksCtrl = TextEditingController(text: c?.remarks ?? '');
+    _customerType = Customer.customerTypes.contains(c?.customerType)
+        ? c!.customerType
+        : Customer.customerTypes.first;
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _mobileCtrl.dispose();
+    _altMobileCtrl.dispose();
     _addressCtrl.dispose();
     _villageCtrl.dispose();
+    _talukaCtrl.dispose();
     _districtCtrl.dispose();
     _consumerCtrl.dispose();
+    _sanctionLoadCtrl.dispose();
+    _monthlyUnitsCtrl.dispose();
     _gstCtrl.dispose();
+    _remarksCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _saving = true);
+
     try {
+      final db = DatabaseHelper.instance;
+      final existing = widget.existingCustomer;
+      final village = _villageCtrl.text.trim();
       final customer = Customer(
-        id: widget.existingCustomer?.id,
+        id: existing?.id,
         name: _nameCtrl.text.trim(),
         mobile: _mobileCtrl.text.trim(),
+        alternateMobile: _altMobileCtrl.text.trim(),
         address: _addressCtrl.text.trim(),
-        villageCity: _villageCtrl.text.trim(),
+        village: village,
+        villageCity: village,
+        taluka: _talukaCtrl.text.trim(),
         district: _districtCtrl.text.trim(),
         consumerNumber: _consumerCtrl.text.trim(),
+        sanctionLoad: _sanctionLoadCtrl.text.trim(),
+        monthlyUnits: double.tryParse(_monthlyUnitsCtrl.text.trim()) ?? 0,
+        customerType: _customerType,
         gstNumber: _gstCtrl.text.trim().toUpperCase(),
-        createdAt: widget.existingCustomer?.createdAt ?? '',
+        remarks: _remarksCtrl.text.trim(),
+        createdAt: existing?.createdAt ?? '',
       );
 
-      Customer saved;
+      late final Customer saved;
       if (_isEditing) {
-        await DatabaseHelper.instance.updateCustomer(customer);
+        await db.updateCustomer(customer);
         saved = customer;
       } else {
-        final newId = await DatabaseHelper.instance.insertCustomer(customer);
+        final newId = await db.insertCustomer(customer);
         saved = customer.copyWith(id: newId);
       }
 
       await widget.appState.refresh();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isEditing ? 'Customer updated.' : 'Customer added successfully.',
-          ),
-          backgroundColor: AppColors.secondaryGreen,
-        ),
-      );
       Navigator.of(context).pop(saved);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error saving customer: $e'),
-          backgroundColor: AppColors.dangerRed,
-        ),
-      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -123,6 +141,7 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     TextFormField(
                       controller: _nameCtrl,
@@ -132,22 +151,56 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
                         prefixIcon: Icon(Icons.person_outline),
                       ),
                       validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'Enter customer name' : null,
+                          v == null || v.trim().isEmpty
+                              ? 'Enter customer name'
+                              : null,
                     ),
                     const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _mobileCtrl,
-                      keyboardType: TextInputType.phone,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _mobileCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'Mobile Number *',
+                              prefixIcon: Icon(Icons.phone_outlined),
+                            ),
+                            validator: (v) {
+                              final digits =
+                                  (v ?? '').replaceAll(RegExp(r'\D'), '');
+                              if (digits.length < 10) {
+                                return 'Valid 10-digit number';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _altMobileCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'Alternate Mobile',
+                              prefixIcon: Icon(Icons.phone_forwarded_outlined),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _customerType,
                       decoration: const InputDecoration(
-                        labelText: 'Mobile Number *',
-                        prefixIcon: Icon(Icons.phone_outlined),
+                        labelText: 'Customer Type',
+                        prefixIcon: Icon(Icons.category_outlined),
                       ),
-                      validator: (v) {
-                        final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
-                        if (digits.length < 10) {
-                          return 'Enter valid 10-digit mobile number';
-                        }
-                        return null;
+                      items: Customer.customerTypes
+                          .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => _customerType = v);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -175,10 +228,10 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: TextFormField(
-                            controller: _districtCtrl,
+                            controller: _talukaCtrl,
                             textCapitalization: TextCapitalization.words,
                             decoration: const InputDecoration(
-                              labelText: 'District',
+                              labelText: 'Taluka',
                             ),
                           ),
                         ),
@@ -186,19 +239,80 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
+                      controller: _districtCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'District',
+                        prefixIcon: Icon(Icons.location_city_outlined),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Electricity & Billing Details',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primaryDarkBlue,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
                       controller: _consumerCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Consumer Number (Optional)',
+                        labelText: 'Electricity Consumer Number',
                         prefixIcon: Icon(Icons.electric_meter_outlined),
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _sanctionLoadCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Sanction Load (kW / HP)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _monthlyUnitsCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Monthly Units (kWh)',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _gstCtrl,
                       textCapitalization: TextCapitalization.characters,
                       decoration: const InputDecoration(
-                        labelText: 'GST Number (Optional)',
+                        labelText: 'GSTIN (Optional)',
                         prefixIcon: Icon(Icons.receipt_long_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _remarksCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Remarks',
+                        prefixIcon: Icon(Icons.notes_outlined),
                       ),
                     ),
                   ],

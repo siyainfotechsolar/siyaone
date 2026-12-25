@@ -14,6 +14,7 @@ class ProposalItem {
   final double rate;
   final double amount;
   final int sortOrder;
+  final String itemCategory;
 
   const ProposalItem({
     this.id,
@@ -29,7 +30,49 @@ class ProposalItem {
     required this.rate,
     required this.amount,
     this.sortOrder = 0,
+    this.itemCategory = 'Other Components',
   });
+
+  bool get isPanelOrInverter {
+    final cat = itemCategory.trim().toLowerCase();
+    if (cat == 'solar panels' || cat == 'inverters') return true;
+    final desc = description.trim().toLowerCase();
+    if (cat.isEmpty || cat == 'other components') {
+      return desc.contains('solar panel') ||
+          desc.contains('pv module') ||
+          desc.contains('bifacial') ||
+          desc.contains('mono perc') ||
+          desc.contains('topcon') ||
+          desc.contains('inverter');
+    }
+    return false;
+  }
+
+  static String inferCategory(String description, [String? explicitCategory]) {
+    final cat = (explicitCategory ?? '').trim();
+    if (cat.isNotEmpty && cat != 'Other Components') return cat;
+    final d = description.trim().toLowerCase();
+    if (d.contains('panel') ||
+        d.contains('module') ||
+        d.contains('topcon') ||
+        d.contains('mono perc') ||
+        d.contains('bifacial')) {
+      return 'Solar Panels';
+    }
+    if (d.contains('inverter')) return 'Inverters';
+    if (d.contains('structure') || d.contains('gi pipe') || d.contains('rail')) {
+      return 'Structure';
+    }
+    if (d.contains('acdb') || d.contains('dcdb')) return 'ACDB / DCDB';
+    if (d.contains('cable') || d.contains('wire') || d.contains('mc4')) {
+      return 'Cables';
+    }
+    if (d.contains('earth') || d.contains('lightning')) return 'Earthing';
+    if (d.contains('install') || d.contains('labour') || d.contains('commission')) {
+      return 'Installation';
+    }
+    return cat.isNotEmpty ? cat : 'Other Components';
+  }
 
   String get technicalDetails {
     final parts = [
@@ -63,6 +106,7 @@ class ProposalItem {
       rate: ((map['rate'] as num?) ?? 0).toDouble(),
       amount: ((map['amount'] as num?) ?? 0).toDouble(),
       sortOrder: (map['sort_order'] as int?) ?? 0,
+      itemCategory: (map['item_category'] as String?) ?? 'Other Components',
     );
   }
 
@@ -80,6 +124,7 @@ class ProposalItem {
         'rate': rate,
         'amount': amount,
         'sort_order': sortOrder,
+        'item_category': itemCategory,
       };
 
   ProposalItem copyWith({
@@ -96,6 +141,7 @@ class ProposalItem {
     double? rate,
     double? amount,
     int? sortOrder,
+    String? itemCategory,
   }) {
     return ProposalItem(
       id: id ?? this.id,
@@ -111,6 +157,7 @@ class ProposalItem {
       rate: rate ?? this.rate,
       amount: amount ?? this.amount,
       sortOrder: sortOrder ?? this.sortOrder,
+      itemCategory: itemCategory ?? this.itemCategory,
     );
   }
 }
@@ -165,6 +212,8 @@ class Proposal {
   final double balanceAmount;
   final String termsAndConditions;
   final List<ProposalItem> items;
+  final int? siteId;
+  final int? copiedFromProposalId;
   final String createdAt;
   final String updatedAt;
 
@@ -225,6 +274,8 @@ class Proposal {
     this.balanceAmount = 0,
     this.termsAndConditions = '',
     this.items = const [],
+    this.siteId,
+    this.copiedFromProposalId,
     this.createdAt = '',
     this.updatedAt = '',
   });
@@ -289,6 +340,8 @@ class Proposal {
       balanceAmount: ((map['balance_amount'] as num?) ?? 0).toDouble(),
       termsAndConditions: (map['terms_and_conditions'] as String?) ?? '',
       items: items,
+      siteId: map['site_id'] as int?,
+      copiedFromProposalId: map['copied_from_proposal_id'] as int?,
       createdAt: (map['created_at'] as String?) ?? '',
       updatedAt: (map['updated_at'] as String?) ?? '',
     );
@@ -304,6 +357,8 @@ class Proposal {
         'customer_mobile': customerMobile,
         'customer_address': customerAddress,
         'consumer_number': consumerNumber,
+        'site_id': siteId,
+        'copied_from_proposal_id': copiedFromProposalId,
         'system_capacity_kw': systemCapacityKw,
         'panel_brand': panelBrand,
         'panel_model': panelModel,
@@ -397,6 +452,8 @@ class Proposal {
     double? balanceAmount,
     String? termsAndConditions,
     List<ProposalItem>? items,
+    int? siteId,
+    int? copiedFromProposalId,
     String? createdAt,
     String? updatedAt,
   }) {
@@ -451,6 +508,8 @@ class Proposal {
       balanceAmount: balanceAmount ?? this.balanceAmount,
       termsAndConditions: termsAndConditions ?? this.termsAndConditions,
       items: items ?? this.items,
+      siteId: siteId ?? this.siteId,
+      copiedFromProposalId: copiedFromProposalId ?? this.copiedFromProposalId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

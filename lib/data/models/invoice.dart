@@ -182,6 +182,7 @@ class Invoice {
   final String notes;
   final List<InvoiceItem> items;
   final List<PaymentRecord> payments;
+  final int? siteId;
   final String createdAt;
   final String updatedAt;
 
@@ -213,6 +214,7 @@ class Invoice {
     this.notes = '',
     this.items = const [],
     this.payments = const [],
+    this.siteId,
     this.createdAt = '',
     this.updatedAt = '',
   });
@@ -252,6 +254,7 @@ class Invoice {
       notes: (map['notes'] as String?) ?? '',
       items: items,
       payments: payments,
+      siteId: map['site_id'] as int?,
       createdAt: (map['created_at'] as String?) ?? '',
       updatedAt: (map['updated_at'] as String?) ?? '',
     );
@@ -262,6 +265,7 @@ class Invoice {
         'invoice_number': invoiceNumber,
         'invoice_date': invoiceDate,
         'customer_id': customerId,
+        'site_id': siteId,
         'customer_name': customerName,
         'customer_mobile': customerMobile,
         'customer_address': customerAddress,
@@ -315,6 +319,7 @@ class Invoice {
     String? notes,
     List<InvoiceItem>? items,
     List<PaymentRecord>? payments,
+    int? siteId,
     String? createdAt,
     String? updatedAt,
   }) {
@@ -346,6 +351,7 @@ class Invoice {
       notes: notes ?? this.notes,
       items: items ?? this.items,
       payments: payments ?? this.payments,
+      siteId: siteId ?? this.siteId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

@@ -52,23 +52,31 @@ class _ProposalsScreenState extends State<ProposalsScreen> {
     });
   }
 
-  Future<void> _openForm([Proposal? proposal, bool isClone = false]) async {
+  Future<void> _openForm([
+    Proposal? proposal,
+    bool isClone = false,
+    bool panelInverterOnly = false,
+  ]) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ProposalFormScreen(
           appState: widget.appState,
           existingProposal: proposal,
           isCloneSeed: isClone,
+          panelInverterOnlyMode: panelInverterOnly,
         ),
       ),
     );
     await _load(_searchCtrl.text);
   }
 
-  Future<void> _cloneProposal(Proposal original) async {
+  Future<void> _cloneProposal(
+    Proposal original, {
+    bool panelInverterOnly = false,
+  }) async {
     final cloned = await DatabaseHelper.instance.prepareClonedProposal(original);
     if (!mounted) return;
-    await _openForm(cloned, true);
+    await _openForm(cloned, true, panelInverterOnly);
   }
 
   Future<void> _previewPdf(Proposal proposal) async {
@@ -302,6 +310,17 @@ class _ProposalsScreenState extends State<ProposalsScreen> {
                                               size: 16,
                                             ),
                                             label: const Text('Clone'),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: () => _cloneProposal(
+                                              p,
+                                              panelInverterOnly: true,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.swap_horiz_rounded,
+                                              size: 16,
+                                            ),
+                                            label: const Text('Panel/Inv Copy'),
                                           ),
                                           if (widget.onConvertToInvoice != null)
                                             OutlinedButton.icon(
