@@ -191,9 +191,9 @@
     <section class="section section-tinted" id="download">
       <div class="container">
         <div class="section-heading">
-          <span class="eyebrow">OFFICIAL GITHUB RELEASES</span>
+          <span class="eyebrow">OFFICIAL ANDROID INSTALLER</span>
           <h2>Download SIYA SOLARONE for Android</h2>
-          <p>Verified release details pulled automatically from official release metadata and GitHub Releases.</p>
+          <p>Signed production Android application package with live version &amp; release notes.</p>
         </div>
 
         <div class="download-card">
@@ -222,7 +222,7 @@
               </div>
               <div class="spec-box">
                 <span class="spec-label">APK File Size</span>
-                <strong class="spec-value" data-bind="apkSize">65.6 MB</strong>
+                <strong class="spec-value" data-bind="apkSize">64.9 MB</strong>
               </div>
               <div class="spec-box">
                 <span class="spec-label">Release Date</span>
@@ -241,32 +241,34 @@
 
             <div class="release-alert" id="releaseFallbackNotice" hidden></div>
 
-            <div class="download-cta-row">
-              <a
-                href="#download"
-                class="btn btn-green btn-lg js-apk-download"
-                id="primaryApkBtn"
-                rel="noopener noreferrer"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
-                  <path fill="currentColor" d="M5 20h14v-2H5v2zm7-18v10.17l3.59-3.58L17 10l-5 5-5-5 1.41-1.41L11 12.17V2h2z"/>
-                </svg>
-                <span>Download APK</span>
-              </a>
-              <a
-                href="#download"
-                class="btn btn-outline-navy btn-lg"
-                id="githubReleaseLink"
-                target="_blank"
-                rel="noopener noreferrer"
-                hidden
-              >
-                View on GitHub Releases
-              </a>
+            <div class="download-action-split">
+              <div class="download-cta-col">
+                <div class="download-cta-row">
+                  <a
+                    href="#download"
+                    class="btn btn-green btn-lg js-apk-download"
+                    id="primaryApkBtn"
+                    rel="noopener noreferrer"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+                      <path fill="currentColor" d="M5 20h14v-2H5v2zm7-18v10.17l3.59-3.58L17 10l-5 5-5-5 1.41-1.41L11 12.17V2h2z"/>
+                    </svg>
+                    <span>Download APK</span>
+                  </a>
+                </div>
+                <p class="security-note">
+                  HTTPS verified • Signed production Android APK distributed officially by Siya Infotech. No passwords or vendor data are stored on this website.
+                </p>
+              </div>
+
+              <div class="qr-card" aria-label="Scan QR Code to Download APK">
+                <div class="qr-box" id="apkQrContainer"></div>
+                <div class="qr-meta">
+                  <strong>Scan QR Code</strong>
+                  <span id="qrCaption">Scan on your Android phone to download the APK directly</span>
+                </div>
+              </div>
             </div>
-            <p class="security-note">
-              HTTPS verified • Only signed production APKs from the official GitHub Releases repository. No passwords or vendor data are stored on this website.
-            </p>
           </div>
 
           <aside class="install-panel" aria-label="Installation Instructions">
@@ -381,6 +383,7 @@
     </div>
   </footer>
 
+  <script src="qrcode.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

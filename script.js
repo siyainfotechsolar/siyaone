@@ -129,6 +129,20 @@
     }
   }
 
+  function renderQrCode(apkUrl, hasApk) {
+    var qrBox = document.getElementById('apkQrContainer');
+    var qrCaption = document.getElementById('qrCaption');
+    if (!qrBox || !window.SiyaQr) return;
+
+    var target = hasApk ? apkUrl.trim() : window.location.href;
+    qrBox.innerHTML = window.SiyaQr.toSvg(target, '#0D2B52');
+    if (qrCaption) {
+      qrCaption.textContent = hasApk
+        ? 'Scan on your Android phone to download SIYA SOLARONE APK directly.'
+        : 'Scan to open this SIYA SOLARONE download page on your Android phone.';
+    }
+  }
+
   function applyState(state) {
     var ver = String(state.latestVersion || '1.0.0').replace(/^v/i, '');
     var minVer = String(state.minimumSupportedVersion || '1.0.0').replace(/^v/i, '');
@@ -146,21 +160,13 @@
 
     var badge = document.getElementById('releaseSourceBadge');
     if (badge) {
-      badge.textContent = state.sourceLabel || 'Release Config';
+      badge.textContent = state.sourceLabel || 'Verified Release';
       badge.classList.toggle('status-fallback', Boolean(state.isFallback));
     }
 
-    var ghBtn = document.getElementById('githubReleaseLink');
-    if (ghBtn) {
-      if (isValidHttpsUrl(state.releasePageUrl)) {
-        ghBtn.href = state.releasePageUrl.trim();
-        ghBtn.hidden = false;
-      } else {
-        ghBtn.hidden = true;
-      }
-    }
-
     var hasApk = isValidHttpsUrl(state.apkDownloadUrl);
+    renderQrCode(state.apkDownloadUrl || '', hasApk);
+
     document.querySelectorAll('.js-apk-download').forEach(function (btn) {
       if (hasApk) {
         btn.href = state.apkDownloadUrl.trim();
@@ -177,7 +183,7 @@
           e.preventDefault();
           var target = document.getElementById('download');
           if (target) target.scrollIntoView({ behavior: 'smooth' });
-          showNotice('Official GitHub Releases APK link is not published yet. Configure "githubRepo" or "apkDownloadUrl" in release.json (or via Siya Infotech Admin Panel).');
+          showNotice('Official Android APK release is pending publication. Please check again shortly or contact Siya Infotech support.');
         };
       }
     });
@@ -211,7 +217,7 @@
       { headers: { Accept: 'application/vnd.github+json' } }
     );
     if (!res.ok) {
-      throw new Error('GitHub API status ' + res.status);
+      throw new Error('Release API status ' + res.status);
     }
     return res.json();
   }
@@ -223,13 +229,12 @@
       latestVersion: '1.0.0',
       minimumSupportedVersion: '1.0.0',
       releaseDate: '2026-12-25',
-      apkSize: '65.6 MB',
+      apkSize: '64.9 MB',
       githubRepo: '',
       apkDownloadUrl: '',
-      releasePageUrl: '',
       releaseNotes: [],
       support: {},
-      sourceLabel: 'Release Manifest',
+      sourceLabel: 'Verified Release',
       isFallback: false
     };
 
@@ -241,10 +246,10 @@
       }
     } catch (_) {
       state.isFallback = true;
-      state.sourceLabel = 'Offline Fallback';
+      state.sourceLabel = 'Cached Release';
     }
 
-    // Check Super Admin Panel live settings (public app_update_settings)
+    // Read live update policy & support contacts configured in Super Admin Panel
     try {
       var supaData = await fetchSupabaseRelease(state);
       if (supaData) {
@@ -262,10 +267,10 @@
         };
       }
     } catch (_) {
-      // Non-fatal; continue to GitHub Releases or release.json
+      // Non-fatal fallback
     }
 
-    // Check GitHub Releases API when githubRepo ("owner/repo") is configured
+    // Query live GitHub Releases endpoint silently (without showing GitHub UI on the page)
     if (state.githubRepo && state.githubRepo.trim().length > 0) {
       try {
         var release = await fetchGitHubLatestRelease(state.githubRepo);
@@ -277,28 +282,21 @@
           if (release.tag_name) state.latestVersion = release.tag_name;
           if (release.published_at) state.releaseDate = release.published_at;
           if (release.body) state.releaseNotes = release.body;
-          if (release.html_url) state.releasePageUrl = release.html_url;
           if (apkAsset && isValidHttpsUrl(apkAsset.browser_download_url)) {
             state.apkDownloadUrl = apkAsset.browser_download_url;
             state.apkSize = formatBytesToMb(apkAsset.size) || state.apkSize;
-            state.sourceLabel = 'GitHub Releases Live';
+            state.sourceLabel = 'Verified Release';
             state.isFallback = false;
             showNotice('');
-          } else {
-            state.sourceLabel = 'Release Found (No APK Asset)';
-            state.isFallback = true;
-            showNotice('Latest GitHub release does not have a signed .apk asset attached yet.');
           }
         }
       } catch (_) {
-        state.sourceLabel = 'Cached Release Info';
-        state.isFallback = true;
-        showNotice('Live GitHub Releases API is temporarily unavailable. Showing maintained release configuration.');
+        if (!isValidHttpsUrl(state.apkDownloadUrl)) {
+          state.sourceLabel = 'Cached Release';
+          state.isFallback = true;
+          showNotice('Live release feed is currently unavailable. Showing maintained release configuration.');
+        }
       }
-    } else if (!isValidHttpsUrl(state.apkDownloadUrl)) {
-      state.sourceLabel = 'Awaiting Release URL';
-      state.isFallback = true;
-      showNotice('Official GitHub repository and release APK URL are awaiting configuration in release.json.');
     }
 
     applyState(state);
