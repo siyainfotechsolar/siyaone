@@ -172,6 +172,8 @@ void main() {
 
     expect(find.text(AppBranding.appName), findsOneWidget);
     expect(find.text(AppBranding.developedBy), findsOneWidget);
+    expect(find.text('Sub Vendor Signup'), findsNothing);
+    expect(find.text('Register Business Account'), findsNothing);
     expect(find.text('vendor@solar.in'), findsOneWidget);
     expect(find.text('password123'), findsOneWidget);
 

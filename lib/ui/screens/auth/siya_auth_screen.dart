@@ -27,24 +27,12 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
   late final CredentialsStorageService _credentialsStorage;
 
   final _loginKey = GlobalKey<FormState>();
-  final _registerKey = GlobalKey<FormState>();
 
   final _loginEmailCtrl = TextEditingController();
   final _loginPasswordCtrl = TextEditingController();
 
-  final _bizNameCtrl = TextEditingController();
-  final _ownerNameCtrl = TextEditingController();
-  final _mobileCtrl = TextEditingController();
-  final _regEmailCtrl = TextEditingController();
-  final _addressCtrl = TextEditingController();
-  final _gstinCtrl = TextEditingController();
-  final _regPassCtrl = TextEditingController();
-  final _regConfirmPassCtrl = TextEditingController();
-
-  bool _isRegisterMode = false;
   bool _rememberPassword = false;
   bool _obscureLoginPass = true;
-  bool _obscureRegPass = true;
   bool _loadingCreds = true;
   bool _submitting = false;
   String? _statusMessage;
@@ -63,14 +51,6 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
   void dispose() {
     _loginEmailCtrl.dispose();
     _loginPasswordCtrl.dispose();
-    _bizNameCtrl.dispose();
-    _ownerNameCtrl.dispose();
-    _mobileCtrl.dispose();
-    _regEmailCtrl.dispose();
-    _addressCtrl.dispose();
-    _gstinCtrl.dispose();
-    _regPassCtrl.dispose();
-    _regConfirmPassCtrl.dispose();
     super.dispose();
   }
 
@@ -119,56 +99,6 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
       setState(() {
         _statusIsError = true;
         _statusMessage = 'Sign-in failed: $e';
-      });
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  Future<void> _submitRegister() async {
-    if (!(_registerKey.currentState?.validate() ?? false)) return;
-
-    setState(() {
-      _submitting = true;
-      _statusMessage = null;
-      _statusIsError = false;
-    });
-
-    try {
-      final response = await _platformService.registerSubVendor(
-        businessName: _bizNameCtrl.text,
-        ownerName: _ownerNameCtrl.text,
-        mobile: _mobileCtrl.text,
-        email: _regEmailCtrl.text,
-        address: _addressCtrl.text,
-        gstin: _gstinCtrl.text,
-        password: _regPassCtrl.text,
-      );
-
-      if (!mounted) return;
-      if (response.session != null) {
-        widget.onAuthenticated?.call();
-        return;
-      }
-
-      setState(() {
-        _loginEmailCtrl.text = _regEmailCtrl.text.trim();
-        _isRegisterMode = false;
-        _statusIsError = false;
-        _statusMessage =
-            'Registration submitted! Confirm your email if requested, then wait for SIYA INFOTECH Super Admin approval.';
-      });
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _statusIsError = true;
-        _statusMessage = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _statusIsError = true;
-        _statusMessage = 'Registration failed: $e';
       });
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -237,31 +167,23 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
                           : Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                SegmentedButton<bool>(
-                                  segments: const [
-                                    ButtonSegment<bool>(
-                                      value: false,
-                                      label: Text('Sign In'),
-                                      icon: Icon(Icons.login_rounded, size: 18),
-                                    ),
-                                    ButtonSegment<bool>(
-                                      value: true,
-                                      label: Text('Sub Vendor Signup'),
-                                      icon: Icon(
-                                        Icons.person_add_alt_1_rounded,
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ],
-                                  selected: {_isRegisterMode},
-                                  onSelectionChanged: _submitting
-                                      ? null
-                                      : (s) {
-                                          setState(() {
-                                            _isRegisterMode = s.first;
-                                            _statusMessage = null;
-                                          });
-                                        },
+                                const Text(
+                                  'Authorized Account Sign In',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryDarkBlue,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Sign in with credentials issued by SIYA INFOTECH',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.textSecondary,
+                                  ),
                                 ),
                                 const SizedBox(height: 16),
                                 if (_statusMessage != null) ...[
@@ -292,10 +214,7 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
                                     ),
                                   ),
                                 ],
-                                if (!_isRegisterMode)
-                                  _buildLoginForm()
-                                else
-                                  _buildRegisterForm(),
+                                _buildLoginForm(),
                               ],
                             ),
                     ),
@@ -409,155 +328,6 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
                   )
                 : const Icon(Icons.login_rounded),
             label: Text(_submitting ? 'Signing in...' : 'Sign In'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRegisterForm() {
-    return Form(
-      key: _registerKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextFormField(
-            key: const ValueKey('siya_reg_business'),
-            controller: _bizNameCtrl,
-            enabled: !_submitting,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Business Name *',
-              prefixIcon: Icon(Icons.business_outlined),
-            ),
-            validator: (v) =>
-                (v ?? '').trim().isEmpty ? 'Business Name is required' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            key: const ValueKey('siya_reg_owner'),
-            controller: _ownerNameCtrl,
-            enabled: !_submitting,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Owner Name *',
-              prefixIcon: Icon(Icons.person_outline),
-            ),
-            validator: (v) =>
-                (v ?? '').trim().isEmpty ? 'Owner Name is required' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            key: const ValueKey('siya_reg_mobile'),
-            controller: _mobileCtrl,
-            enabled: !_submitting,
-            keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(
-              labelText: 'Mobile Number *',
-              prefixIcon: Icon(Icons.phone_outlined),
-            ),
-            validator: (v) => (v ?? '').trim().length < 10
-                ? 'Enter valid 10-digit mobile number'
-                : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            key: const ValueKey('siya_reg_email'),
-            controller: _regEmailCtrl,
-            enabled: !_submitting,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(
-              labelText: 'Email Address *',
-              prefixIcon: Icon(Icons.email_outlined),
-            ),
-            validator: (v) {
-              final s = (v ?? '').trim();
-              if (s.isEmpty || !s.contains('@')) {
-                return 'Enter a valid email address';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _addressCtrl,
-            enabled: !_submitting,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'Business Address *',
-              prefixIcon: Icon(Icons.location_on_outlined),
-            ),
-            validator: (v) => (v ?? '').trim().isEmpty
-                ? 'Business Address is required'
-                : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _gstinCtrl,
-            enabled: !_submitting,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(
-              labelText: 'GSTIN (Optional)',
-              prefixIcon: Icon(Icons.receipt_long_outlined),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            key: const ValueKey('siya_reg_password'),
-            controller: _regPassCtrl,
-            enabled: !_submitting,
-            obscureText: _obscureRegPass,
-            decoration: InputDecoration(
-              labelText: 'Password *',
-              prefixIcon: const Icon(Icons.lock_outline),
-              suffixIcon: IconButton(
-                onPressed: () {
-                  setState(() => _obscureRegPass = !_obscureRegPass);
-                },
-                icon: Icon(
-                  _obscureRegPass
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-              ),
-            ),
-            validator: (v) => (v ?? '').length < 6
-                ? 'Password must be at least 6 characters'
-                : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _regConfirmPassCtrl,
-            enabled: !_submitting,
-            obscureText: _obscureRegPass,
-            decoration: const InputDecoration(
-              labelText: 'Confirm Password *',
-              prefixIcon: Icon(Icons.lock_reset_outlined),
-            ),
-            validator: (v) {
-              if (v != _regPassCtrl.text) {
-                return 'Passwords do not match';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            key: const ValueKey('siya_reg_submit'),
-            onPressed: _submitting ? null : _submitRegister,
-            icon: _submitting
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.app_registration_rounded),
-            label: Text(
-              _submitting ? 'Submitting...' : 'Register Business Account',
-            ),
           ),
         ],
       ),
