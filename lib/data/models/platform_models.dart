@@ -338,6 +338,7 @@ class AppUpdatePolicy {
     if (isForceUpdateRequired(installedVersionCode: installedVersionCode)) {
       return false;
     }
+    if (installedVersionCode >= latestVersionCode) return false;
     return optionalUpdate || installedVersionCode < latestVersionCode;
   }
 
