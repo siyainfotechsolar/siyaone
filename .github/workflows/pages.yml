@@ -1,10 +1,13 @@
-name: Deploy SIYA SOLARONE Download Site to GitHub Pages
+name: Deploy SIYA SOLARONE Website & Web Admin Panel to GitHub Pages
 
 on:
   push:
     branches: ["main", "master"]
     paths:
       - "website/**"
+      - "lib/**"
+      - "web/**"
+      - "pubspec.yaml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -18,7 +21,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy website directory to gh-pages
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Web Admin Panel (/siyaone/admin/)
+        run: flutter build web --base-href "/siyaone/admin/"
+
+      - name: Assemble site output
+        shell: bash
+        run: |
+          rm -rf website/admin
+          mkdir -p website/admin
+          cp -r build/web/* website/admin/
+
+      - name: Deploy website & admin panel to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
