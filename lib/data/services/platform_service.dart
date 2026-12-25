@@ -149,6 +149,14 @@ class PlatformService {
         .toList();
   }
 
+  Future<void> markNotificationRead(String notificationId) async {
+    final client = _requireClient();
+    await client
+        .from('notifications')
+        .update({'is_read': true})
+        .eq('id', notificationId);
+  }
+
   // ---------------------------------------------------------------------------
   // Super Admin Operations (SIYA INFOTECH)
   // ---------------------------------------------------------------------------

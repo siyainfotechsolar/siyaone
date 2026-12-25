@@ -13,6 +13,7 @@ import '../models/company_settings.dart';
 import '../models/component_master.dart';
 import '../models/customer.dart';
 import '../models/customer_site.dart';
+import '../models/finance_models.dart';
 import '../models/invoice.dart';
 import '../models/proposal.dart';
 import 'schema_v10.dart';
@@ -1058,25 +1059,97 @@ class DatabaseHelper {
   Future<DashboardStats> getDashboardStats() async {
     final db = await database;
     final propCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM proposals'),
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM proposals WHERE (deleted_at = '' OR deleted_at IS NULL)",
+          ),
         ) ??
         0;
     final invCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM invoices'),
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM invoices WHERE (deleted_at = '' OR deleted_at IS NULL)",
+          ),
         ) ??
         0;
     final custCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM customers'),
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM customers WHERE (deleted_at = '' OR deleted_at IS NULL)",
+          ),
         ) ??
         0;
+    final totalSites = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM customer_sites WHERE (deleted_at = '' OR deleted_at IS NULL)",
+          ),
+        ) ??
+        0;
+    final runningSites = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM customer_sites WHERE site_status = 'Running' AND (deleted_at = '' OR deleted_at IS NULL)",
+          ),
+        ) ??
+        0;
+    final completedSites = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM customer_sites WHERE site_status = 'Completed' AND (deleted_at = '' OR deleted_at IS NULL)",
+          ),
+        ) ??
+        0;
+
     final pendingRows = await db.rawQuery(
-      'SELECT COALESCE(SUM(balance_amount), 0) AS total_pending, '
-      'COUNT(*) AS pending_count '
-      'FROM invoices WHERE balance_amount > 0.01',
+      "SELECT COALESCE(SUM(balance_amount), 0) AS total_pending, "
+      "COUNT(*) AS pending_count "
+      "FROM invoices WHERE balance_amount > 0.01 AND (deleted_at = '' OR deleted_at IS NULL)",
     );
     final pendingAmount =
         ((pendingRows.first['total_pending'] as num?) ?? 0).toDouble();
     final pendingCount = (pendingRows.first['pending_count'] as int?) ?? 0;
+
+    final pls = await getSiteProfitLossSummaries();
+    final suppliers = await getSuppliersWithBalances();
+
+    final sitePaymentsReceived = pls.fold<double>(
+      0,
+      (s, e) => s + e.customerReceived,
+    );
+    // Include standalone invoice receipts not linked to any site to preserve pre-site history
+    final standaloneInvRows = await db.rawQuery('''
+      SELECT COALESCE(SUM(received_amount), 0) AS rec,
+             COALESCE(SUM(balance_amount), 0) AS bal
+      FROM invoices
+      WHERE site_id IS NULL
+        AND (deleted_at = '' OR deleted_at IS NULL)
+    ''');
+    final standaloneRec =
+        ((standaloneInvRows.first['rec'] as num?) ?? 0).toDouble();
+    final standaloneBal =
+        ((standaloneInvRows.first['bal'] as num?) ?? 0).toDouble();
+
+    final totalPaymentsReceived = sitePaymentsReceived + standaloneRec;
+    final totalCustomerOutstanding =
+        pls.fold<double>(0, (s, e) => s + e.customerOutstanding) +
+            standaloneBal;
+
+    final expRow = await db.rawQuery('''
+      SELECT COALESCE(SUM(amount), 0) AS total_exp
+      FROM site_expenses
+      WHERE (deleted_at = '' OR deleted_at IS NULL)
+    ''');
+    final totalSiteExpenses =
+        ((expRow.first['total_exp'] as num?) ?? 0).toDouble();
+
+    final supplierOutstanding = suppliers.fold<double>(
+      0,
+      (s, sup) => s + sup.outstandingBalance,
+    );
+
+    final estimatedProfit = pls.fold<double>(
+      0,
+      (s, e) => s + e.estimatedProfit,
+    );
+    final actualProfit = pls.fold<double>(
+      0,
+      (s, e) => s + e.actualProfit,
+    );
 
     return DashboardStats(
       totalProposals: propCount,
@@ -1084,6 +1157,15 @@ class DatabaseHelper {
       totalCustomers: custCount,
       pendingPaymentsAmount: pendingAmount,
       pendingInvoicesCount: pendingCount,
+      totalSites: totalSites,
+      runningSites: runningSites,
+      completedSites: completedSites,
+      customerPaymentsReceived: totalPaymentsReceived,
+      customerOutstanding: totalCustomerOutstanding,
+      totalSiteExpenses: totalSiteExpenses,
+      supplierOutstanding: supplierOutstanding,
+      estimatedProfit: estimatedProfit,
+      actualProfit: actualProfit,
     );
   }
 
@@ -1912,6 +1994,543 @@ class DatabaseHelper {
       await txn.delete('customer_sites', where: 'id = ?', whereArgs: [id]);
     });
     onLocalMutation?.call();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Site-wise Payments (Section 12)
+  // ---------------------------------------------------------------------------
+
+  Future<int> saveSitePayment(SitePayment payment) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final map = payment
+        .copyWith(
+          createdAt: payment.createdAt.isEmpty ? now : payment.createdAt,
+          updatedAt: now,
+        )
+        .toMap();
+    int id;
+    if (payment.id == null) {
+      map.remove('id');
+      id = await db.insert('site_payments', map);
+    } else {
+      id = payment.id!;
+      await db.update(
+        'site_payments',
+        map,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await _markRowPendingAndQueue(db, 'site_payments', id, now);
+    onLocalMutation?.call();
+    return id;
+  }
+
+  Future<List<SitePayment>> getSitePayments({
+    int? siteId,
+    int? customerId,
+    String? fromDate,
+    String? toDate,
+    String query = '',
+  }) async {
+    final db = await database;
+    final whereParts = <String>[
+      "(sp.deleted_at = '' OR sp.deleted_at IS NULL)",
+    ];
+    final args = <Object?>[];
+    if (siteId != null) {
+      whereParts.add('sp.site_id = ?');
+      args.add(siteId);
+    }
+    if (customerId != null) {
+      whereParts.add('sp.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fromDate != null && fromDate.trim().isNotEmpty) {
+      whereParts.add('sp.payment_date >= ?');
+      args.add(fromDate.trim());
+    }
+    if (toDate != null && toDate.trim().isNotEmpty) {
+      whereParts.add('sp.payment_date <= ?');
+      args.add(toDate.trim());
+    }
+    final q = query.trim();
+    if (q.isNotEmpty) {
+      whereParts.add(
+        "(c.name LIKE ? OR cs.site_name LIKE ? OR sp.category LIKE ? OR sp.transaction_ref LIKE ? OR sp.received_by LIKE ?)",
+      );
+      args.addAll(List.filled(5, '%$q%'));
+    }
+    final rows = await db.rawQuery('''
+      SELECT sp.*,
+             COALESCE(c.name, '') AS customer_name,
+             COALESCE(cs.site_name, '') AS site_name
+      FROM site_payments sp
+      LEFT JOIN customers c ON c.id = sp.customer_id
+      LEFT JOIN customer_sites cs ON cs.id = sp.site_id
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY sp.payment_date DESC, sp.id DESC
+    ''', args);
+    return rows.map(SitePayment.fromMap).toList();
+  }
+
+  Future<void> deleteSitePayment(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'site_payments', id);
+      await txn.delete('site_payments', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Site-wise Expenses (Section 13)
+  // ---------------------------------------------------------------------------
+
+  Future<bool> hasDuplicateSiteExpense({
+    int? excludeId,
+    int? siteId,
+    required String expenseDate,
+    required String category,
+    required double amount,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[
+      "(deleted_at = '' OR deleted_at IS NULL)",
+      'expense_date = ?',
+      'category = ?',
+      'ABS(amount - ?) < 0.01',
+    ];
+    final args = <Object?>[expenseDate, category, amount];
+    if (siteId != null) {
+      whereParts.add('site_id = ?');
+      args.add(siteId);
+    } else {
+      whereParts.add('site_id IS NULL');
+    }
+    if (excludeId != null) {
+      whereParts.add('id != ?');
+      args.add(excludeId);
+    }
+    final rows = await db.query(
+      'site_expenses',
+      columns: ['id'],
+      where: whereParts.join(' AND '),
+      whereArgs: args,
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<int> saveSiteExpense(SiteExpense expense) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final map = expense
+        .copyWith(
+          createdAt: expense.createdAt.isEmpty ? now : expense.createdAt,
+          updatedAt: now,
+        )
+        .toMap();
+    int id;
+    if (expense.id == null) {
+      map.remove('id');
+      id = await db.insert('site_expenses', map);
+    } else {
+      id = expense.id!;
+      await db.update(
+        'site_expenses',
+        map,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await _markRowPendingAndQueue(db, 'site_expenses', id, now);
+    onLocalMutation?.call();
+    return id;
+  }
+
+  Future<List<SiteExpense>> getSiteExpenses({
+    int? siteId,
+    String? paymentStatus,
+    String? fromDate,
+    String? toDate,
+    String query = '',
+  }) async {
+    final db = await database;
+    final whereParts = <String>[
+      "(se.deleted_at = '' OR se.deleted_at IS NULL)",
+    ];
+    final args = <Object?>[];
+    if (siteId != null) {
+      whereParts.add('se.site_id = ?');
+      args.add(siteId);
+    }
+    if (paymentStatus != null &&
+        paymentStatus.trim().isNotEmpty &&
+        paymentStatus != 'All') {
+      whereParts.add('se.payment_status = ?');
+      args.add(paymentStatus.trim());
+    }
+    if (fromDate != null && fromDate.trim().isNotEmpty) {
+      whereParts.add('se.expense_date >= ?');
+      args.add(fromDate.trim());
+    }
+    if (toDate != null && toDate.trim().isNotEmpty) {
+      whereParts.add('se.expense_date <= ?');
+      args.add(toDate.trim());
+    }
+    final q = query.trim();
+    if (q.isNotEmpty) {
+      whereParts.add(
+        '(se.category LIKE ? OR se.description LIKE ? OR se.supplier_or_person LIKE ? OR cs.site_name LIKE ?)',
+      );
+      args.addAll(List.filled(4, '%$q%'));
+    }
+    final rows = await db.rawQuery('''
+      SELECT se.*,
+             COALESCE(cs.site_name, '') AS site_name,
+             COALESCE(s.name, '') AS supplier_name
+      FROM site_expenses se
+      LEFT JOIN customer_sites cs ON cs.id = se.site_id
+      LEFT JOIN suppliers s ON s.id = se.supplier_id
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY se.expense_date DESC, se.id DESC
+    ''', args);
+    return rows.map(SiteExpense.fromMap).toList();
+  }
+
+  Future<void> deleteSiteExpense(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'site_expenses', id);
+      await txn.delete('site_expenses', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Suppliers & Ledger (Section 14)
+  // ---------------------------------------------------------------------------
+
+  Future<int> saveSupplier(Supplier supplier) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final map = supplier
+        .copyWith(
+          createdAt: supplier.createdAt.isEmpty ? now : supplier.createdAt,
+          updatedAt: now,
+        )
+        .toMap();
+    int id;
+    if (supplier.id == null) {
+      map.remove('id');
+      id = await db.insert('suppliers', map);
+    } else {
+      id = supplier.id!;
+      await db.update('suppliers', map, where: 'id = ?', whereArgs: [id]);
+    }
+    await _markRowPendingAndQueue(db, 'suppliers', id, now);
+    onLocalMutation?.call();
+    return id;
+  }
+
+  Future<List<Supplier>> getSuppliersWithBalances({String query = ''}) async {
+    final db = await database;
+    final whereParts = <String>[
+      "(s.deleted_at = '' OR s.deleted_at IS NULL)",
+    ];
+    final args = <Object?>[];
+    final q = query.trim();
+    if (q.isNotEmpty) {
+      whereParts.add('(s.name LIKE ? OR s.mobile LIKE ? OR s.address LIKE ?)');
+      args.addAll(List.filled(3, '%$q%'));
+    }
+    final rows = await db.rawQuery('''
+      SELECT s.*,
+             COALESCE((
+               SELECT SUM(amount) FROM supplier_transactions st
+               WHERE st.supplier_id = s.id
+                 AND st.txn_type = 'purchase'
+                 AND (st.deleted_at = '' OR st.deleted_at IS NULL)
+             ), 0) AS total_purchases,
+             COALESCE((
+               SELECT SUM(amount) FROM supplier_transactions st
+               WHERE st.supplier_id = s.id
+                 AND st.txn_type = 'payment'
+                 AND (st.deleted_at = '' OR st.deleted_at IS NULL)
+             ), 0) AS total_paid
+      FROM suppliers s
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY s.name COLLATE NOCASE ASC
+    ''', args);
+    return rows.map(Supplier.fromMap).toList();
+  }
+
+  Future<void> deleteSupplier(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'suppliers', id);
+      await txn.delete('suppliers', where: 'id = ?', whereArgs: [id]);
+    });
+    onLocalMutation?.call();
+  }
+
+  Future<int> saveSupplierTransaction(SupplierTransaction txnItem) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final map = txnItem
+        .copyWith(
+          createdAt: txnItem.createdAt.isEmpty ? now : txnItem.createdAt,
+          updatedAt: now,
+        )
+        .toMap();
+    int id;
+    if (txnItem.id == null) {
+      map.remove('id');
+      id = await db.insert('supplier_transactions', map);
+    } else {
+      id = txnItem.id!;
+      await db.update(
+        'supplier_transactions',
+        map,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await _markRowPendingAndQueue(db, 'supplier_transactions', id, now);
+    onLocalMutation?.call();
+    return id;
+  }
+
+  Future<List<SupplierTransaction>> getSupplierTransactions({
+    int? supplierId,
+    int? siteId,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[
+      "(st.deleted_at = '' OR st.deleted_at IS NULL)",
+    ];
+    final args = <Object?>[];
+    if (supplierId != null) {
+      whereParts.add('st.supplier_id = ?');
+      args.add(supplierId);
+    }
+    if (siteId != null) {
+      whereParts.add('st.site_id = ?');
+      args.add(siteId);
+    }
+    final rows = await db.rawQuery('''
+      SELECT st.*,
+             COALESCE(s.name, '') AS supplier_name,
+             COALESCE(cs.site_name, '') AS site_name
+      FROM supplier_transactions st
+      LEFT JOIN suppliers s ON s.id = st.supplier_id
+      LEFT JOIN customer_sites cs ON cs.id = st.site_id
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY st.txn_date DESC, st.id DESC
+    ''', args);
+    return rows.map(SupplierTransaction.fromMap).toList();
+  }
+
+  Future<void> deleteSupplierTransaction(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _enqueueDeleteById(txn, 'supplier_transactions', id);
+      await txn.delete(
+        'supplier_transactions',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    });
+    onLocalMutation?.call();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Site-wise Profit & Loss + Reports Queries (Sections 15 & 16)
+  // ---------------------------------------------------------------------------
+
+  Future<List<SiteProfitLossSummary>> getSiteProfitLossSummaries({
+    int? siteId,
+    int? customerId,
+    String? fromDate,
+    String? toDate,
+  }) async {
+    final db = await database;
+    final sites = await getCustomerSites(customerId: customerId);
+    final filteredSites = siteId != null
+        ? sites.where((s) => s.id == siteId).toList()
+        : sites;
+
+    final out = <SiteProfitLossSummary>[];
+    for (final site in filteredSites) {
+      final sid = site.id;
+      if (sid == null) continue;
+
+      // Agreed amount falls back to linked proposal effective total if site.agreedAmount is 0
+      var agreed = site.agreedAmount;
+      var taxOnAgreed = 0.0;
+
+      final invRows = await db.query(
+        'invoices',
+        columns: ['grand_total', 'taxable_amount', 'cgst', 'sgst', 'igst', 'received_amount'],
+        where: "site_id = ? AND (deleted_at = '' OR deleted_at IS NULL)",
+        whereArgs: [sid],
+      );
+      if (invRows.isNotEmpty) {
+        final invGrand = invRows.fold<double>(
+          0,
+          (s, r) => s + ((r['grand_total'] as num?) ?? 0).toDouble(),
+        );
+        final invGst = invRows.fold<double>(
+          0,
+          (s, r) =>
+              s +
+              ((r['cgst'] as num?) ?? 0).toDouble() +
+              ((r['sgst'] as num?) ?? 0).toDouble() +
+              ((r['igst'] as num?) ?? 0).toDouble(),
+        );
+        if (agreed <= 0) agreed = invGrand;
+        taxOnAgreed = invGst;
+      } else {
+        final propRows = await db.query(
+          'proposals',
+          columns: ['grand_total', 'cgst', 'sgst', 'igst', 'goods_gst_amount', 'services_gst_amount'],
+          where: "site_id = ? AND (deleted_at = '' OR deleted_at IS NULL)",
+          whereArgs: [sid],
+          orderBy: 'id DESC',
+          limit: 1,
+        );
+        if (propRows.isNotEmpty) {
+          final p = propRows.first;
+          if (agreed <= 0) {
+            agreed = ((p['grand_total'] as num?) ?? 0).toDouble();
+          }
+          final pGst = ((p['cgst'] as num?) ?? 0).toDouble() +
+              ((p['sgst'] as num?) ?? 0).toDouble() +
+              ((p['igst'] as num?) ?? 0).toDouble() +
+              ((p['goods_gst_amount'] as num?) ?? 0).toDouble() +
+              ((p['services_gst_amount'] as num?) ?? 0).toDouble();
+          taxOnAgreed = pGst;
+        }
+      }
+      final netRevenue = (agreed - taxOnAgreed) < 0 ? 0.0 : (agreed - taxOnAgreed);
+
+      // Customer payments (confirmed site_payments + non-duplicated invoice payments)
+      final spWhere = <String>[
+        'site_id = ?',
+        'is_confirmed = 1',
+        "(deleted_at = '' OR deleted_at IS NULL)",
+      ];
+      final spArgs = <Object?>[sid];
+      if (fromDate != null && fromDate.isNotEmpty) {
+        spWhere.add('payment_date >= ?');
+        spArgs.add(fromDate);
+      }
+      if (toDate != null && toDate.isNotEmpty) {
+        spWhere.add('payment_date <= ?');
+        spArgs.add(toDate);
+      }
+      final spRows = await db.query(
+        'site_payments',
+        columns: ['amount', 'invoice_id'],
+        where: spWhere.join(' AND '),
+        whereArgs: spArgs,
+      );
+      final received = spRows.fold<double>(
+        0,
+        (s, r) => s + ((r['amount'] as num?) ?? 0).toDouble(),
+      );
+      final customerOutstanding = agreed - received;
+
+      // Site Expenses (separated by category & Paid/Pending; pre-GST amount!)
+      final expList = await getSiteExpenses(
+        siteId: sid,
+        fromDate: fromDate,
+        toDate: toDate,
+      );
+      var material = 0.0;
+      var labour = 0.0;
+      var transport = 0.0;
+      var other = 0.0;
+      var paidDirect = 0.0;
+      var unpaidTotal = 0.0;
+      var paidTotal = 0.0;
+
+      for (final e in expList) {
+        if (e.isMaterialCategory) {
+          material += e.amount;
+        } else if (e.isLabourCategory) {
+          labour += e.amount;
+        } else if (e.isTransportCategory) {
+          transport += e.amount;
+        } else {
+          other += e.amount;
+        }
+        if (e.isPaid) {
+          paidTotal += e.amount;
+          if (e.supplierId == null) {
+            paidDirect += e.amount;
+          }
+        } else {
+          unpaidTotal += e.amount;
+        }
+      }
+
+      // Supplier purchases & cash payments tagged to this site (prevents double counting!)
+      final suppTxns = await getSupplierTransactions(siteId: sid);
+      var suppPurch = 0.0;
+      var suppCashPaid = 0.0;
+      for (final st in suppTxns) {
+        if (fromDate != null &&
+            fromDate.isNotEmpty &&
+            st.txnDate.compareTo(fromDate) < 0) {
+          continue;
+        }
+        if (toDate != null &&
+            toDate.isNotEmpty &&
+            st.txnDate.compareTo(toDate) > 0) {
+          continue;
+        }
+        if (st.isPurchase) {
+          suppPurch += st.amount;
+        } else {
+          suppCashPaid += st.amount;
+        }
+      }
+      final siteSuppOutstanding = suppPurch - suppCashPaid;
+
+      final totalExpenses = material + labour + transport + other;
+      final cashMade = paidDirect + suppCashPaid;
+      final estCost = site.totalSiteCost;
+      final estProfit = netRevenue - estCost;
+
+      out.add(
+        SiteProfitLossSummary(
+          siteId: sid,
+          customerId: site.customerId,
+          siteName: site.siteName,
+          customerName: site.customerName,
+          siteStatus: site.siteStatus,
+          agreedAmount: agreed,
+          netRevenue: netRevenue,
+          customerReceived: received,
+          customerOutstanding: customerOutstanding,
+          materialCost: material,
+          labourCost: labour,
+          transportCost: transport,
+          otherExpenses: other,
+          totalSiteExpenses: totalExpenses,
+          paidExpenses: paidTotal,
+          unpaidExpenses: unpaidTotal,
+          supplierOutstanding: siteSuppOutstanding < 0 ? 0 : siteSuppOutstanding,
+          estimatedCost: estCost,
+          estimatedProfit: estProfit,
+          cashPaymentsMade: cashMade,
+        ),
+      );
+    }
+    return out;
   }
 
   Future<String> _ensureUniqueDocNumber(

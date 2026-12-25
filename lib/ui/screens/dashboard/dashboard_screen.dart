@@ -14,15 +14,20 @@ import '../../../data/services/offline_sync_engine.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/stat_card.dart';
 import '../common/gate_screens.dart';
+import '../common/notifications_screen.dart';
 import '../components/component_master_screen.dart';
 import '../customers/customers_screen.dart';
+import '../expenses/site_expenses_screen.dart';
 import '../invoices/invoice_form_screen.dart';
 import '../invoices/invoices_screen.dart';
+import '../payments/site_payments_screen.dart';
 import '../proposals/proposal_form_screen.dart';
 import '../proposals/proposals_screen.dart';
+import '../reports/reports_screen.dart';
 import '../settings/backup_restore_screen.dart';
 import '../settings/company_settings_screen.dart';
 import '../sites/customer_sites_screen.dart';
+import '../suppliers/suppliers_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
@@ -185,6 +190,15 @@ class DashboardScreen extends StatelessWidget {
                           ),
                   ),
                 ),
+                IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const NotificationsScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.notifications_none_rounded),
+                ),
               if (onSignOut != null)
                 IconButton(
                   tooltip: 'Sign Out',
@@ -226,9 +240,59 @@ class DashboardScreen extends StatelessWidget {
                           crossAxisCount: 2,
                           mainAxisSpacing: 10,
                           crossAxisSpacing: 10,
-                          mainAxisExtent: 126,
+                          mainAxisExtent: 132,
                         ),
                         children: [
+                          StatCard(
+                            title: 'Total Customers',
+                            value: '${stats.totalCustomers}',
+                            icon: Icons.people_outline_rounded,
+                            accentColor: AppColors.primaryBlueLight,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomersScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Total Solar Sites',
+                            value: '${stats.totalSites}',
+                            subtitle:
+                                'Running ${stats.runningSites} • Done ${stats.completedSites}',
+                            icon: Icons.solar_power_outlined,
+                            accentColor: AppColors.secondaryGreen,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomerSitesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Running Sites',
+                            value: '${stats.runningSites}',
+                            icon: Icons.engineering_outlined,
+                            accentColor: AppColors.primaryDarkBlue,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomerSitesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Completed Sites',
+                            value: '${stats.completedSites}',
+                            icon: Icons.task_alt_rounded,
+                            accentColor: AppColors.secondaryGreen,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomerSitesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
                           StatCard(
                             title: 'Total Proposals',
                             value: '${stats.totalProposals}',
@@ -257,21 +321,25 @@ class DashboardScreen extends StatelessWidget {
                             ),
                           ),
                           StatCard(
-                            title: 'Total Customers',
-                            value: '${stats.totalCustomers}',
-                            icon: Icons.people_outline_rounded,
-                            accentColor: AppColors.primaryBlueLight,
+                            title: 'Payments Received',
+                            value: AppFormatters.currencyCompact(
+                              stats.customerPaymentsReceived,
+                            ),
+                            icon: Icons.payments_outlined,
+                            accentColor: AppColors.secondaryGreen,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) =>
-                                    CustomersScreen(appState: appState),
+                                    SitePaymentsScreen(appState: appState),
                               ),
                             ),
                           ),
                           StatCard(
-                            title: 'Pending Payments',
+                            title: 'Customer Outstanding',
                             value: AppFormatters.currencyCompact(
-                              stats.pendingPaymentsAmount,
+                              stats.customerOutstanding > 0
+                                  ? stats.customerOutstanding
+                                  : stats.pendingPaymentsAmount,
                             ),
                             subtitle: stats.pendingInvoicesCount > 0
                                 ? '${stats.pendingInvoicesCount} pending invoice${stats.pendingInvoicesCount > 1 ? 's' : ''}'
@@ -284,6 +352,64 @@ class DashboardScreen extends StatelessWidget {
                                   appState: appState,
                                   initialStatusFilter: PaymentStatus.unpaid,
                                 ),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Total Site Expenses',
+                            value: AppFormatters.currencyCompact(
+                              stats.totalSiteExpenses,
+                            ),
+                            icon: Icons.receipt_outlined,
+                            accentColor: AppColors.dangerRed,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    SiteExpensesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Supplier Outstanding',
+                            value: AppFormatters.currencyCompact(
+                              stats.supplierOutstanding,
+                            ),
+                            icon: Icons.store_outlined,
+                            accentColor: AppColors.warningAmber,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    SuppliersScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Estimated Profit',
+                            value: AppFormatters.currencyCompact(
+                              stats.estimatedProfit,
+                            ),
+                            icon: Icons.trending_up_rounded,
+                            accentColor: AppColors.primaryBlueLight,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ReportsScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          StatCard(
+                            title: 'Actual Profit / Loss',
+                            value: AppFormatters.currencyCompact(
+                              stats.actualProfit,
+                            ),
+                            icon: Icons.analytics_outlined,
+                            accentColor: stats.actualProfit >= 0
+                                ? AppColors.secondaryGreen
+                                : AppColors.dangerRed,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ReportsScreen(appState: appState),
                               ),
                             ),
                           ),
@@ -390,6 +516,54 @@ class DashboardScreen extends StatelessWidget {
                               MaterialPageRoute(
                                 builder: (_) =>
                                     InvoicesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          _ActionTile(
+                            title: 'Payments',
+                            subtitle: 'Site Receipts & Balance',
+                            icon: Icons.payments_rounded,
+                            color: AppColors.secondaryGreen,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    SitePaymentsScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          _ActionTile(
+                            title: 'Site Expenses',
+                            subtitle: 'Paid & Pending Bills',
+                            icon: Icons.shopping_bag_outlined,
+                            color: AppColors.dangerRed,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    SiteExpensesScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          _ActionTile(
+                            title: 'Suppliers',
+                            subtitle: 'Purchases & Ledger',
+                            icon: Icons.store_mall_directory_rounded,
+                            color: AppColors.primaryDarkBlue,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    SuppliersScreen(appState: appState),
+                              ),
+                            ),
+                          ),
+                          _ActionTile(
+                            title: 'Reports',
+                            subtitle: 'P&L, PDF & Excel Export',
+                            icon: Icons.assessment_rounded,
+                            color: AppColors.primaryBlueLight,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ReportsScreen(appState: appState),
                               ),
                             ),
                           ),

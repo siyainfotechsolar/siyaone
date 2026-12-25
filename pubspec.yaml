@@ -50,6 +50,8 @@ dependencies:
   url_launcher: ^6.3.3
   uuid: ^4.6.0
   geolocator: ^14.0.1
+  archive: ^4.0.9
+  xml: ^6.6.1
 
 dev_dependencies:
   flutter_test:

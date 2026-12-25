@@ -10,6 +10,7 @@ import '../../core/constants/solar_presets.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/tax_calculator.dart';
 import '../models/company_settings.dart';
+import '../models/finance_models.dart';
 import '../models/invoice.dart';
 import '../models/proposal.dart';
 
@@ -1871,6 +1872,292 @@ class PdfService {
         ],
       ),
     );
+  }
+
+  /// Generates a clean A4 Payment Receipt PDF for a Site Payment entry.
+  Future<Uint8List> generatePaymentReceiptPdf({
+    required SitePayment payment,
+    required CompanySettings company,
+    double totalAgreed = 0,
+    double totalReceived = 0,
+  }) async {
+    final theme = await _loadTheme();
+    final logoImage = await _loadLogoOrDefault(company);
+    final doc = pw.Document(
+      theme: theme,
+      title: 'Payment Receipt #${payment.id ?? ''}',
+      author: company.companyName,
+    );
+
+    final remaining =
+        totalAgreed > 0 ? (totalAgreed - totalReceived) : 0.0;
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(24),
+        footer: (ctx) => _buildPageFooter(company, ctx),
+        build: (_) => [
+          _buildHeader(
+            company: company,
+            logoImage: logoImage,
+            docTitle: 'PAYMENT RECEIPT',
+            docNumberLabel: 'Receipt No.',
+            docNumber: 'RCPT-${payment.id ?? 'NEW'}',
+            docDateLabel: 'Payment Date',
+            docDate: AppFormatters.dateDisplayFromIso(payment.paymentDate),
+            extraLabel: 'Category',
+            extraValue: payment.category,
+          ),
+          pw.SizedBox(height: 14),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(14),
+            decoration: pw.BoxDecoration(
+              color: _lightBg,
+              borderRadius: pw.BorderRadius.circular(8),
+              border: pw.Border.all(color: _border),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  'RECEIVED WITH THANKS FROM',
+                  style: pw.TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _green,
+                  ),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  payment.customerName.isEmpty
+                      ? 'Valued Customer'
+                      : payment.customerName,
+                  style: pw.TextStyle(
+                    fontSize: 13,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _navy,
+                  ),
+                ),
+                if (payment.siteName.isNotEmpty) ...[
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    'Solar Site: ${payment.siteName}',
+                    style: pw.TextStyle(fontSize: 10, color: _muted),
+                  ),
+                ],
+                pw.SizedBox(height: 10),
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text(
+                      'Amount Received (${payment.paymentMode})',
+                      style: pw.TextStyle(
+                        fontSize: 11,
+                        fontWeight: pw.FontWeight.bold,
+                        color: _navy,
+                      ),
+                    ),
+                    pw.Text(
+                      AppFormatters.currency(payment.amount),
+                      style: pw.TextStyle(
+                        fontSize: 16,
+                        fontWeight: pw.FontWeight.bold,
+                        color: _green,
+                      ),
+                    ),
+                  ],
+                ),
+                if (payment.transactionRef.isNotEmpty) ...[
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'Ref / Cheque No.: ${payment.transactionRef}',
+                    style: pw.TextStyle(fontSize: 9.5, color: _muted),
+                  ),
+                ],
+                if (payment.receivedBy.isNotEmpty) ...[
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    'Received By: ${payment.receivedBy}',
+                    style: pw.TextStyle(fontSize: 9.5, color: _muted),
+                  ),
+                ],
+                if (payment.remarks.isNotEmpty) ...[
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    'Remarks: ${payment.remarks}',
+                    style: pw.TextStyle(fontSize: 9.5, color: _muted),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (totalAgreed > 0) ...[
+            pw.SizedBox(height: 12),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(12),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: _border),
+                borderRadius: pw.BorderRadius.circular(6),
+              ),
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
+                children: [
+                  _metaLine('Agreed Amount', AppFormatters.currency(totalAgreed)),
+                  _metaLine('Total Received', AppFormatters.currency(totalReceived)),
+                  _metaLine('Balance Due', AppFormatters.currency(remaining)),
+                ],
+              ),
+            ),
+          ],
+          pw.SizedBox(height: 28),
+          pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text(
+                  'For ${company.companyName}',
+                  style: pw.TextStyle(
+                    fontSize: 10,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _navy,
+                  ),
+                ),
+                pw.SizedBox(height: 26),
+                pw.Text(
+                  company.authorizedPersonName.isNotEmpty
+                      ? company.authorizedPersonName
+                      : 'Authorized Signatory',
+                  style: pw.TextStyle(fontSize: 9, color: _muted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return doc.save();
+  }
+
+  /// Generates an A4 Supplier Ledger PDF (Section 14).
+  Future<Uint8List> generateSupplierLedgerPdf({
+    required Supplier supplier,
+    required List<SupplierTransaction> transactions,
+    required CompanySettings company,
+  }) async {
+    final headers = ['Date', 'Type', 'Site', 'Mode / Ref', 'Description', 'Amount'];
+    final rows = transactions
+        .map(
+          (t) => [
+            AppFormatters.dateDisplayFromIso(t.txnDate),
+            t.isPurchase ? 'Purchase' : 'Payment',
+            t.siteName.isEmpty ? '-' : t.siteName,
+            [t.paymentMode, t.transactionRef]
+                .where((e) => e.trim().isNotEmpty)
+                .join(' / '),
+            t.description,
+            '${t.isPurchase ? '+' : '-'}${AppFormatters.currency(t.amount)}',
+          ],
+        )
+        .toList();
+    return generateReportTablePdf(
+      title: 'Supplier Ledger: ${supplier.name}',
+      subtitle:
+          'Opening: ${AppFormatters.currency(supplier.openingBalance)}  |  Purchases: ${AppFormatters.currency(supplier.totalPurchases)}  |  Paid: ${AppFormatters.currency(supplier.totalPaid)}  |  Outstanding: ${AppFormatters.currency(supplier.outstandingBalance)}',
+      headers: headers,
+      rows: rows,
+      company: company,
+    );
+  }
+
+  /// Generates a clean A4 table report PDF for Section 16 Reports.
+  Future<Uint8List> generateReportTablePdf({
+    required String title,
+    String subtitle = '',
+    required List<String> headers,
+    required List<List<String>> rows,
+    required CompanySettings company,
+    bool landscape = true,
+  }) async {
+    final theme = await _loadTheme();
+    final logoImage = await _loadLogoOrDefault(company);
+    final doc = pw.Document(
+      theme: theme,
+      title: title,
+      author: company.companyName,
+    );
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat:
+            landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(20),
+        footer: (ctx) => _buildPageFooter(company, ctx),
+        build: (_) => [
+          _buildHeader(
+            company: company,
+            logoImage: logoImage,
+            docTitle: title.toUpperCase(),
+            docNumberLabel: 'Generated',
+            docNumber: AppFormatters.dateDisplay(DateTime.now()),
+            docDateLabel: 'Records',
+            docDate: '${rows.length}',
+            extraLabel: 'Company',
+            extraValue: company.companyName,
+          ),
+          if (subtitle.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(8),
+              decoration: pw.BoxDecoration(
+                color: _lightBg,
+                borderRadius: pw.BorderRadius.circular(4),
+                border: pw.Border.all(color: _border),
+              ),
+              child: pw.Text(
+                subtitle,
+                style: pw.TextStyle(
+                  fontSize: 9,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _navy,
+                ),
+              ),
+            ),
+          ],
+          pw.SizedBox(height: 10),
+          if (rows.isEmpty)
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(20),
+              child: pw.Center(
+                child: pw.Text(
+                  'No records found for selected filters.',
+                  style: pw.TextStyle(fontSize: 10, color: _muted),
+                ),
+              ),
+            )
+          else
+            pw.Table(
+              border: pw.TableBorder.all(color: _border, width: 0.5),
+              children: [
+                pw.TableRow(
+                  decoration: pw.BoxDecoration(color: _navy),
+                  children: headers.map((h) => _th(h)).toList(),
+                ),
+                ...rows.asMap().entries.map(
+                      (entry) => pw.TableRow(
+                        decoration: entry.key.isEven
+                            ? pw.BoxDecoration(color: _lightBg)
+                            : null,
+                        children: entry.value.map((cell) => _td(cell)).toList(),
+                      ),
+                    ),
+              ],
+            ),
+        ],
+      ),
+    );
+    return doc.save();
   }
 }
 
