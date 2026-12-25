@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/owner_accounts.dart';
 import '../../core/constants/app_branding.dart';
 import '../models/platform_models.dart';
 
@@ -72,10 +73,57 @@ class PlatformService {
     required String email,
     required String password,
   }) async {
-    return _requireClient().auth.signInWithPassword(
-      email: email.trim(),
-      password: password,
-    );
+    final identifier = email.trim();
+    if (identifier.contains('@')) {
+      return _requireClient().auth.signInWithPassword(
+        email: identifier,
+        password: password,
+      );
+    }
+
+    final normalizedMobile = OwnerAccounts.normalizeMobile(identifier);
+    if (normalizedMobile.length != 10) {
+      throw const AuthException(
+        'Enter a valid email address or 10-digit mobile number.',
+      );
+    }
+
+    try {
+      final res = await _requireClient().functions.invoke(
+        'mobile-login',
+        body: {
+          'mobile': normalizedMobile,
+          'password': password,
+        },
+      );
+      final data = res.data;
+      if (data is! Map) {
+        throw const AuthException('Unable to verify mobile login.');
+      }
+      final errMsg = data['error']?.toString();
+      if (errMsg != null && errMsg.isNotEmpty) {
+        throw AuthException(errMsg, statusCode: '${res.status}');
+      }
+      final refreshToken = data['refresh_token']?.toString() ?? '';
+      final accessToken = data['access_token']?.toString() ?? '';
+      if (refreshToken.isEmpty) {
+        throw const AuthException('Invalid mobile number or password.');
+      }
+      return await _requireClient().auth.setSession(
+        refreshToken,
+        accessToken: accessToken.isEmpty ? null : accessToken,
+      );
+    } on FunctionException catch (e) {
+      final details = e.details;
+      final serverMessage =
+          details is Map ? details['error']?.toString() : null;
+      throw AuthException(
+        (serverMessage != null && serverMessage.isNotEmpty)
+            ? serverMessage
+            : (e.reasonPhrase ?? 'Invalid mobile number or password.'),
+        statusCode: '${e.status}',
+      );
+    }
   }
 
   Future<AuthResponse> registerSubVendor({

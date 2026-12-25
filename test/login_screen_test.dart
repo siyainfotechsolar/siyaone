@@ -185,6 +185,56 @@ void main() {
     expect(authenticated, true);
   });
 
+  testWidgets('SiyaAuthScreen supports 10-digit and +91 mobile login with password',
+      (tester) async {
+    final storage = CredentialsStorageService();
+    final fakePlatform = _FakePlatformService();
+    var authenticated = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: SiyaAuthScreen(
+          platformService: fakePlatform,
+          credentialsStorage: storage,
+          onAuthenticated: () => authenticated = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Email or Mobile Number'), findsOneWidget);
+
+    // Invalid short number should fail validation without calling signIn.
+    await tester.enterText(
+      find.byKey(const ValueKey('siya_login_email')),
+      '12345',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('siya_login_password')),
+      'secret123',
+    );
+    await tester.tap(find.byKey(const ValueKey('siya_login_submit')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a valid email or 10-digit mobile number'),
+      findsOneWidget,
+    );
+    expect(fakePlatform.lastLoginEmail, isNull);
+
+    // Valid formatted mobile number submits cleanly.
+    await tester.enterText(
+      find.byKey(const ValueKey('siya_login_email')),
+      '+91 80000-94676',
+    );
+    await tester.tap(find.byKey(const ValueKey('siya_login_submit')));
+    await tester.pumpAndSettle();
+
+    expect(fakePlatform.lastLoginEmail, '+91 80000-94676');
+    expect(fakePlatform.lastLoginPassword, 'secret123');
+    expect(authenticated, true);
+  });
+
   testWidgets('AccountStatusGateScreen shows suspended message clearly',
       (tester) async {
     final suspended = SessionContext(

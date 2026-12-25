@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/config/owner_accounts.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../data/services/credentials_storage_service.dart';
 import '../../../data/services/platform_service.dart';
@@ -178,7 +179,7 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 const Text(
-                                  'Sign in with credentials issued by SIYA INFOTECH',
+                                  'Sign in with Email or Mobile & Password',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 12,
@@ -250,16 +251,33 @@ class _SiyaAuthScreenState extends State<SiyaAuthScreen> {
             enabled: !_submitting,
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
-            autofillHints: const [AutofillHints.email],
+            autofillHints: const [
+              AutofillHints.username,
+              AutofillHints.email,
+              AutofillHints.telephoneNumber,
+            ],
             decoration: const InputDecoration(
-              labelText: 'Email Address',
-              hintText: 'vendor@business.com',
-              prefixIcon: Icon(Icons.email_outlined),
+              labelText: 'Email or Mobile Number',
+              hintText: 'vendor@business.com or 9876543210',
+              prefixIcon: Icon(Icons.person_outline),
             ),
             validator: (v) {
               final s = (v ?? '').trim();
-              if (s.isEmpty || !s.contains('@')) {
-                return 'Enter a valid email address';
+              if (s.isEmpty) {
+                return 'Enter email address or 10-digit mobile number';
+              }
+              if (s.contains('@')) {
+                final parts = s.split('@');
+                if (parts.length != 2 ||
+                    parts[0].isEmpty ||
+                    !parts[1].contains('.')) {
+                  return 'Enter a valid email address';
+                }
+                return null;
+              }
+              final digits = OwnerAccounts.normalizeMobile(s);
+              if (digits.length != 10) {
+                return 'Enter a valid email or 10-digit mobile number';
               }
               return null;
             },
