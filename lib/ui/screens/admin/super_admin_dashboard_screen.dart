@@ -501,6 +501,268 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     );
   }
 
+  Future<void> _openRegisterSubVendorDialog() async {
+    final formKey = GlobalKey<FormState>();
+    final bizCtrl = TextEditingController();
+    final ownerCtrl = TextEditingController();
+    final mobileCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final addressCtrl = TextEditingController();
+    final gstCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final refCtrl = TextEditingController();
+
+    var initialStatus = AccountStatus.active;
+    SubscriptionPlan? selectedPlan = _plans.firstOrNull;
+    var paymentMode = 'UPI';
+    var obscurePass = true;
+    var submitting = false;
+    String? dialogError;
+
+    final created = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Register New Sub Vendor'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: bizCtrl,
+                      decoration:
+                          const InputDecoration(labelText: 'Business Name *'),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: ownerCtrl,
+                      decoration:
+                          const InputDecoration(labelText: 'Owner Name *'),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: mobileCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration:
+                          const InputDecoration(labelText: 'Mobile Number *'),
+                      validator: (v) =>
+                          (v ?? '').replaceAll(RegExp(r'\D'), '').length < 10
+                              ? 'Enter valid 10-digit mobile'
+                              : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Email *'),
+                      validator: (v) =>
+                          v == null || !v.contains('@') ? 'Valid email required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: addressCtrl,
+                      maxLines: 2,
+                      decoration:
+                          const InputDecoration(labelText: 'Business Address'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: gstCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration:
+                          const InputDecoration(labelText: 'GSTIN (Optional)'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: passCtrl,
+                      obscureText: obscurePass,
+                      decoration: InputDecoration(
+                        labelText: 'Password (min 6 chars) *',
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePass
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () =>
+                              setD(() => obscurePass = !obscurePass),
+                        ),
+                      ),
+                      validator: (v) =>
+                          (v ?? '').length < 6 ? 'Minimum 6 characters' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<AccountStatus>(
+                      initialValue: initialStatus,
+                      decoration:
+                          const InputDecoration(labelText: 'Initial Status'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: AccountStatus.active,
+                          child: Text('Active (Ready to Login)'),
+                        ),
+                        DropdownMenuItem(
+                          value: AccountStatus.pending,
+                          child: Text('Pending Approval'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setD(() => initialStatus = v);
+                      },
+                    ),
+                    if (_plans.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<SubscriptionPlan?>(
+                        initialValue: selectedPlan,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Assign Subscription Plan',
+                        ),
+                        items: [
+                          const DropdownMenuItem<SubscriptionPlan?>(
+                            value: null,
+                            child: Text('No Plan Yet'),
+                          ),
+                          ..._plans.map(
+                            (pl) => DropdownMenuItem<SubscriptionPlan?>(
+                              value: pl,
+                              child: Text(
+                                '${pl.name} (${AppFormatters.currencyCompact(pl.price)} / ${pl.durationDays}d)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) => setD(() => selectedPlan = v),
+                      ),
+                    ],
+                    if (selectedPlan != null && selectedPlan!.price > 0) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: paymentMode,
+                              decoration: const InputDecoration(
+                                labelText: 'Payment Mode',
+                              ),
+                              items: const ['UPI', 'Bank', 'Cash', 'Cheque']
+                                  .map(
+                                    (m) => DropdownMenuItem(
+                                      value: m,
+                                      child: Text(m),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) setD(() => paymentMode = v);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextFormField(
+                              controller: refCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Ref Note',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (dialogError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        dialogError!,
+                        style: const TextStyle(
+                          color: AppColors.dangerRed,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      if (!(formKey.currentState?.validate() ?? false)) return;
+                      setD(() {
+                        submitting = true;
+                        dialogError = null;
+                      });
+                      try {
+                        await widget.platformService.adminCreateSubVendor(
+                          businessName: bizCtrl.text,
+                          ownerName: ownerCtrl.text,
+                          mobile: mobileCtrl.text,
+                          email: emailCtrl.text,
+                          address: addressCtrl.text,
+                          gstin: gstCtrl.text,
+                          password: passCtrl.text,
+                          initialStatus: initialStatus,
+                          plan: selectedPlan,
+                          paymentMode: paymentMode,
+                          referenceNote: refCtrl.text,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setD(() {
+                          submitting = false;
+                          dialogError = '$e';
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Create Sub Vendor'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    bizCtrl.dispose();
+    ownerCtrl.dispose();
+    mobileCtrl.dispose();
+    emailCtrl.dispose();
+    addressCtrl.dispose();
+    gstCtrl.dispose();
+    passCtrl.dispose();
+    refCtrl.dispose();
+
+    if (created == true) {
+      _snack('Sub Vendor registered & ready!');
+      await _loadAll();
+    }
+  }
+
   Widget _buildVendorsTab() {
     final filtered = _vendors.where((v) {
       if (_statusFilter != 'all' && v.user.status.value != _statusFilter) {
@@ -525,6 +787,11 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
         SectionHeader(
           title: 'Sub Vendor Management (${filtered.length})',
           subtitle: 'Platform-level accounts only (private data isolated)',
+          trailing: FilledButton.icon(
+            onPressed: _openRegisterSubVendorDialog,
+            icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+            label: const Text('Add Sub Vendor'),
+          ),
         ),
         TextField(
           decoration: const InputDecoration(

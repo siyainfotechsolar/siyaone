@@ -246,6 +246,53 @@ class PlatformService {
     );
   }
 
+  Future<void> adminCreateSubVendor({
+    required String businessName,
+    required String ownerName,
+    required String mobile,
+    required String email,
+    String address = '',
+    String gstin = '',
+    required String password,
+    AccountStatus initialStatus = AccountStatus.active,
+    SubscriptionPlan? plan,
+    String paymentMode = 'UPI',
+    String referenceNote = '',
+  }) async {
+    final client = _requireClient();
+    final res = await client.functions.invoke(
+      'admin-create-sub-vendor',
+      body: {
+        'business_name': businessName.trim(),
+        'owner_name': ownerName.trim(),
+        'mobile': mobile.trim(),
+        'email': email.trim(),
+        'address': address.trim(),
+        'gstin': gstin.trim().toUpperCase(),
+        'password': password,
+        'status': initialStatus.value,
+        if (plan != null) ...{
+          'plan_id': plan.id,
+          'plan_name': plan.name,
+          'price': plan.price,
+          'duration_days': plan.durationDays,
+          'payment_mode': paymentMode,
+          'reference_note': referenceNote.trim(),
+        },
+      },
+    );
+    if (res.status >= 400) {
+      final data = res.data;
+      final errMsg = data is Map && data['error'] != null
+          ? '${data['error']}'
+          : 'Failed to create Sub Vendor (${res.status})';
+      throw StateError(errMsg);
+    }
+    if (res.data is Map && (res.data as Map)['error'] != null) {
+      throw StateError('${(res.data as Map)['error']}');
+    }
+  }
+
   Future<List<SubscriptionPlan>> adminListPlans() async {
     final client = _requireClient();
     final rows = await client
